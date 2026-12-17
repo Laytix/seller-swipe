@@ -1,0 +1,98 @@
+import { AppRoot, Tabbar } from '@telegram-apps/telegram-ui';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { queue } from './lib/actions';
+import { cloudPull, setCloudErrorHandler } from './lib/cloud';
+import { getState, setSaveErrorHandler, useAppState } from './lib/store';
+import { tg, tgAtLeast } from './lib/telegram';
+import { BackupIcon, LoadIcon, SellersIcon, SwipeIcon } from './components/Icons';
+import { ToastProvider, useToast } from './toast';
+import { BackupView } from './views/BackupView';
+import { LoadView } from './views/LoadView';
+import { SellersView } from './views/SellersView';
+import { SwipeView } from './views/SwipeView';
+
+export type View = 'swipe' | 'sellers' | 'load' | 'backup';
+
+export function App() {
+  return (
+    <AppRoot>
+      <ToastProvider>
+        <Shell />
+      </ToastProvider>
+    </AppRoot>
+  );
+}
+
+function Shell() {
+  const state = useAppState();
+  const toast = useToast();
+  const [view, setView] = useState<View>(() => (Object.keys(getState().sellers).length ? 'swipe' : 'load'));
+  const [detail, setDetail] = useState<string | null>(null);
+  const tabbar = useRef<HTMLDivElement>(null);
+
+  const go = (v: View) => { setDetail(null); setView(v); window.scrollTo({ top: 0 }); };
+
+  // Error messages from the storage and sync layers.
+  useEffect(() => {
+    setSaveErrorHandler(() => toast('Browser storage is full. Copy a backup, then forget old groups on the Load tab.', 7000));
+    setCloudErrorHandler(() => toast('Telegram sync is full or unavailable. Your choices are still saved on this device.', 5000));
+  }, [toast]);
+
+  // Pull synced choices once. A device with only synced data (e.g. a phone) goes straight to the list.
+  useEffect(() => {
+    cloudPull(() => {
+      const s = getState();
+      if (!Object.keys(s.groups).length && Object.keys(s.sellers).length) setView(v => (v === 'load' ? 'sellers' : v));
+    });
+  }, []);
+
+  // Telegram's back button: closes the open seller, otherwise returns to Swipe.
+  useEffect(() => {
+    if (!tgAtLeast('6.1') || !tg) return;
+    const back = tg.BackButton;
+    if (detail || view !== 'swipe') back.show(); else back.hide();
+    const onBack = () => { if (detail) setDetail(null); else go('swipe'); };
+    back.onClick(onBack);
+    return () => { back.offClick(onBack); };
+  }, [detail, view]);
+
+  // Keep the sticky choice buttons just above the tab bar.
+  useLayoutEffect(() => {
+    // The kit's Tabbar is position:fixed, so measure it rather than its wrapper.
+    const el = tabbar.current?.firstElementChild as HTMLElement | null;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--tabbar-h', `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const todo = queue(state).length;
+  const tabs: { id: View; text: string; icon: JSX.Element }[] = [
+    { id: 'swipe', text: todo ? `Swipe (${todo > 999 ? '999+' : todo})` : 'Swipe', icon: <SwipeIcon /> },
+    { id: 'sellers', text: 'Sellers', icon: <SellersIcon /> },
+    { id: 'load', text: 'Load', icon: <LoadIcon /> },
+    { id: 'backup', text: 'Backup', icon: <BackupIcon /> },
+  ];
+
+  return (
+    <>
+      <main className="main">
+        {view === 'swipe' && <SwipeView state={state} go={go} />}
+        {view === 'sellers' && <SellersView state={state} detail={detail} setDetail={setDetail} />}
+        {view === 'load' && <LoadView state={state} go={go} />}
+        {view === 'backup' && <BackupView go={go} />}
+      </main>
+      <div ref={tabbar} className="tabbar-wrap">
+        <Tabbar>
+          {tabs.map(t => (
+            <Tabbar.Item key={t.id} text={t.text} selected={view === t.id} onClick={() => go(t.id)}>
+              {t.icon}
+            </Tabbar.Item>
+          ))}
+        </Tabbar>
+      </div>
+    </>
+  );
+}

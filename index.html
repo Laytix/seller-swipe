@@ -4,100 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Seller Swipe</title>
+<!-- Telegram's official Mini App script. Harmless in a normal browser. -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand">Seller Swipe</div>
-  <nav class="tabs">
-    <button class="tab" data-act="goto" data-view="swipe">Swipe <span class="badge" id="queueBadge"></span></button>
-    <button class="tab" data-act="goto" data-view="sellers">Sellers</button>
-    <button class="tab" data-act="goto" data-view="load">Load</button>
-    <button class="tab" data-act="goto" data-view="backup">Backup</button>
-  </nav>
-</header>
-
-<main>
-  <!-- Swipe -->
-  <section class="view" id="view-swipe" hidden>
-    <div class="toolbar">
-      <select id="groupFilter" aria-label="Group"></select>
-      <select id="sortBy" aria-label="Order">
-        <option value="active">Most posts first</option>
-        <option value="recent">Most recent first</option>
-      </select>
-      <button class="btn small ghost" id="undoBtn" data-act="undo" hidden>Undo</button>
-    </div>
-    <div id="swipeArea"></div>
-    <p class="keys">Keys: ← skip · ↓ maybe · → keep · O open · Z undo</p>
-  </section>
-
-  <!-- Sellers -->
-  <section class="view" id="view-sellers" hidden>
-    <div class="seg" id="listTabs">
-      <button data-act="list" data-list="keep">Keep <span class="n"></span></button>
-      <button data-act="list" data-list="maybe">Maybe <span class="n"></span></button>
-      <button data-act="list" data-list="skip">Skip <span class="n"></span></button>
-      <button data-act="list" data-list="todo">To do <span class="n"></span></button>
-    </div>
-    <input type="search" id="search" placeholder="Search names, notes, posts">
-    <ul class="list" id="sellerList"></ul>
-  </section>
-
-  <!-- Load -->
-  <section class="view" id="view-load" hidden>
-    <h2>Load a group</h2>
-    <ol class="steps">
-      <li>On a computer, open the group in Telegram Desktop.</li>
-      <li>Tap ⋮, then <b>Export chat history</b>.</li>
-      <li>Tick <b>Photos</b> only if you want pictures posted in the chat. Set format to <b>JSON</b> and pick a <b>From</b> date (2 months back the first time).</li>
-      <li>Load the result here. Select several files at once to load several groups.</li>
-    </ol>
-    <div class="row">
-      <button class="btn" data-act="pick-json">Choose result.json</button>
-      <button class="btn ghost" data-act="pick-folder" id="folderBtn">Choose export folder (with photos)</button>
-    </div>
-    <input type="file" id="pickJson" accept=".json,application/json" multiple hidden>
-    <input type="file" id="pickFolder" webkitdirectory multiple hidden>
-    <p class="hint">Files are read in your browser and aren't uploaded. Exports don't include profile pictures, so use <b>Open in Telegram</b> and tap the avatar. Pictures shown here disappear when you close the page; reload the folder to see them again.</p>
-    <p class="status" id="loadStatus" hidden></p>
-
-    <h3>Your groups</h3>
-    <ul class="list" id="groupList"></ul>
-  </section>
-
-  <!-- Backup -->
-  <section class="view" id="view-backup" hidden>
-    <h2>Backup</h2>
-    <p>Your sellers, choices, groups and notes are kept only in this browser. Copy a backup now and then into a note to yourself, or to move to another device.</p>
-    <p class="callout" id="cloudNote" hidden>You're inside Telegram, so your choices and notes also sync to your Telegram account and show up on your other devices. Posts and photos don't sync.</p>
-    <div class="row">
-      <button class="btn" data-act="copy-backup">Copy backup</button>
-      <button class="btn ghost" data-act="download-backup" id="downloadBtn">Save as file</button>
-    </div>
-    <textarea id="backupOut" rows="4" readonly hidden></textarea>
-    <p class="hint" id="backupInfo" hidden></p>
-
-    <h3>Restore</h3>
-    <p class="hint">Paste a backup here. It's merged with what's on this device, and the newest choice and note win.</p>
-    <textarea id="restoreIn" rows="4" placeholder="Paste backup text"></textarea>
-    <div class="row"><button class="btn ghost" data-act="restore">Restore</button></div>
-
-    <h3>Start over</h3>
-    <div class="row"><button class="btn ghost danger" data-act="erase">Erase everything on this device</button></div>
-  </section>
-</main>
-
-<div class="sheet" id="sheet" hidden>
-  <div class="sheet-back" data-act="close-sheet"></div>
-  <div class="sheet-body">
-    <button class="btn small ghost sheet-close" data-act="close-sheet">Close</button>
-    <div id="sheetBody"></div>
-  </div>
-</div>
-
-<div class="toast" id="toast" hidden></div>
-<script src="app.js"></script>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

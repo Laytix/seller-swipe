@@ -1,0 +1,126 @@
+/* App styles on top of Telegram UI. Colours come from the kit's variables,
+   which follow Telegram's theme inside the Mini App and light/dark in a browser. */
+:root {
+  --keep: #2f9e63;
+  --maybe: #d99211;
+  --skip: #d6464b;
+  --radius: 14px;
+  --tabbar-h: 64px;
+}
+
+html, body { margin: 0; }
+body {
+  background: var(--tgui--secondary_bg_color);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Roboto", "Helvetica Neue", sans-serif;
+}
+b { font-weight: 600; }
+
+.main {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 12px 12px calc(var(--tabbar-h) + 24px);
+  color: var(--tgui--text_color);
+  font-family: var(--tgui--font-family, inherit);
+}
+.view { display: grid; gap: 12px; }
+
+/* Tab bar: the kit's Tabbar is fixed to the bottom. Above page content (sticky buttons use 2),
+   below the kit's sheets and overlays (--tgui--z-index--overlay is 3). */
+.tabbar-wrap > * { z-index: 2; background: var(--tgui--bg_color) !important; }
+.seller-modal { max-width: 600px; margin: 0 auto; }
+
+/* ---------- generic ---------- */
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.row.center { justify-content: center; }
+.pad { padding: 4px 16px 14px; }
+.pad > p { margin: 8px 0; }
+.hint { color: var(--tgui--hint_color); font-size: 13px; }
+.status { background: var(--tgui--secondary_bg_color); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.callout { border-left: 3px solid var(--tgui--button_color); padding: 6px 10px; background: var(--tgui--secondary_bg_color); border-radius: 0 10px 10px 0; }
+.steps { padding-left: 20px; margin: 8px 0; }
+.steps li { margin-bottom: 6px; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--tgui--link_color); cursor: pointer; }
+.danger, .danger * { color: var(--tgui--destructive_text_color) !important; }
+.list-flush { padding: 0 !important; }
+.empty-cell { color: var(--tgui--hint_color); }
+.search { padding: 0 !important; }
+.seg-n { opacity: .6; font-weight: 400; }
+
+.toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 0 -6px; }
+.toolbar > * { min-width: 0; padding-left: 6px !important; padding-right: 6px !important; }
+.toolbar select { padding-right: 40px !important; text-overflow: ellipsis; }
+.undo-row { display: flex; justify-content: flex-end; margin: -6px 0 -6px; }
+.progress { color: var(--tgui--hint_color); font-size: 13px; margin: 0; text-align: center; }
+.keys { color: var(--tgui--hint_color); font-size: 12px; text-align: center; display: none; margin: 0; }
+@media (hover: hover) and (pointer: fine) { .keys { display: block; } }
+
+/* ---------- seller card ---------- */
+.card {
+  position: relative;
+  display: grid; gap: 10px;
+  background: var(--tgui--bg_color);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+  touch-action: pan-y;
+  transition: transform .2s ease;
+  isolation: isolate; /* keep the stamps' and buttons' z-index inside the card */
+}
+.card.dragging { transition: none; user-select: none; }
+.stamp {
+  position: absolute; top: 18px; z-index: 3; padding: 4px 12px; border: 3px solid; border-radius: 8px;
+  font-weight: 800; font-size: 20px; letter-spacing: .06em; pointer-events: none; text-transform: uppercase;
+}
+.stamp-keep { left: 18px; color: var(--keep); transform: rotate(-12deg); opacity: var(--keep-o, 0); }
+.stamp-skip { right: 18px; color: var(--skip); transform: rotate(12deg); opacity: var(--skip-o, 0); }
+
+.card-head { display: flex; gap: 12px; align-items: center; }
+.avatar {
+  flex: none; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; font-weight: 700;
+}
+.who { flex: 1; min-width: 0; }
+.who h2 { margin: 0; font-size: 19px; overflow-wrap: anywhere; }
+.meta { color: var(--tgui--hint_color); font-size: 13px; }
+.pill { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; }
+.pill-keep { background: var(--keep); }
+.pill-maybe { background: var(--maybe); }
+.pill-skip { background: var(--skip); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--tgui--secondary_bg_color); border-radius: 99px; padding: 3px 10px; font-size: 13px; }
+.contacts { font-size: 13px; color: var(--tgui--hint_color); }
+.contacts a { color: var(--tgui--link_color); }
+
+.posts { display: grid; gap: 10px; }
+.post { background: var(--tgui--secondary_bg_color); border-radius: 12px; padding: 10px 12px; }
+.post-meta { color: var(--tgui--hint_color); font-size: 12px; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 8px; }
+.post-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.post img { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; margin: 4px 0 6px; }
+.media-note { color: var(--tgui--hint_color); font-size: 12px; font-style: italic; }
+.open-hint { font-size: 12px; color: var(--tgui--hint_color); margin: -4px 0 0; }
+.note { padding: 0 !important; }
+
+/* Pinned just above the tab bar while a long card scrolls. */
+.choices {
+  display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;
+  position: sticky; bottom: var(--tabbar-h); z-index: 1;
+  background: var(--tgui--bg_color);
+  margin: 4px -4px 0; padding: 8px 4px;
+}
+.choice {
+  border: 0; border-radius: 12px; padding: 13px 8px; cursor: pointer;
+  color: #fff; font: inherit; font-size: 16px; font-weight: 600;
+}
+.choice:active { opacity: .85; }
+.choice.skip { background: var(--skip); }
+.choice.maybe { background: var(--maybe); }
+.choice.keep { background: var(--keep); }
+.choice.current { box-shadow: 0 0 0 3px var(--tgui--bg_color), 0 0 0 5px currentColor; }
+
+/* In the seller sheet the choices stick to the sheet's bottom, not above the tab bar. */
+.modal-body { padding: 0 12px 16px; }
+.modal-body .card { box-shadow: none; padding: 4px; }
+.modal-body .choices { bottom: 0; }
+
+.toast { z-index: 20; bottom: calc(var(--tabbar-h) + 8px) !important; }

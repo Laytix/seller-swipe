@@ -2,7 +2,7 @@
 
 Sort the sellers in your Telegram buy/sell groups one card at a time: **Keep**, **Maybe** or **Skip**, with a note on each.
 
-It's a static web app: `index.html`, `style.css` and `app.js`, with no build step and no server code. It runs in two ways:
+It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegram-apps/telegram-ui`). There's no server code; the build is a static site. It runs in two ways:
 
 - **In any browser.** Open the page and load your exports.
 - **As a Telegram Mini App.** It picks up Telegram's colours, uses haptics and the back button, and **syncs your choices and notes to your Telegram account** (CloudStorage), so you can decide on a computer and see the result on your phone.
@@ -27,15 +27,40 @@ Files are read in the browser and never uploaded. What's saved (in `localStorage
 
 ## Run it locally
 
+Needs Node 20.19+ or 22.12+.
+
 ```powershell
-python -m http.server 5173 --bind 127.0.0.1
+npm install
 ```
 
-Then open http://127.0.0.1:5173. `sample/` holds two fake exports for trying it out: load `sample/ChatExport_gadgets` as a folder to see photos.
+```powershell
+npm run dev
+```
+
+Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for trying it out: load `public/sample/ChatExport_gadgets` as a folder to see photos.
+
+`npm run build` type-checks and writes the static site to `dist/`.
+
+### Code layout
+
+- `src/lib/`: data and logic, with no UI.
+  - `importer.ts` reads exports.
+  - `store.ts` handles saving.
+  - `cloud.ts` handles Telegram sync.
+  - `backup.ts`, `actions.ts` and `links.ts` cover backups, decisions and links back into Telegram.
+  - `telegram.ts` wraps the Mini App API.
+- `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).
+- `src/components/SellerCard.tsx`: the seller card used on Swipe and in the Sellers sheet.
+
+Saved data uses the same browser storage key as the first (plain JS) version, so it carries over.
+
+## Deploying
+
+Every push to `main` runs `.github/workflows/deploy.yml`, which builds the site and publishes it to GitHub Pages at https://laytix.github.io/seller-swipe/.
 
 ## Make it a Telegram Mini App
 
-1. Host the three files anywhere with **HTTPS**: GitHub Pages, Netlify, Cloudflare Pages, etc. Leave `sample/` out if you like.
+1. Host the site with **HTTPS**. The GitHub Pages link above works.
 2. In Telegram, talk to [@BotFather](https://t.me/BotFather):
    - `/newbot` to create a bot (if you don't have one).
    - `/newapp`, choose the bot, and give it the HTTPS URL. You get a link like `https://t.me/yourbot/sellerswipe`.
