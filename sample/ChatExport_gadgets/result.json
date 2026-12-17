@@ -1,0 +1,181 @@
+{
+ "name": "Lagos Gadget Market",
+ "type": "private_supergroup",
+ "id": 1800000001,
+ "messages": [
+  {
+   "id": 100,
+   "type": "service",
+   "date": "2026-10-01T09:00:00",
+   "date_unixtime": "1791486905",
+   "actor": "Admin",
+   "actor_id": "user1",
+   "action": "pin_message",
+   "text": ""
+  },
+  {
+   "id": 106,
+   "type": "message",
+   "date": "2026-10-19T01:46:35",
+   "date_unixtime": "1792370795",
+   "from": "Chioma <b>Store</b>",
+   "from_id": "user1003",
+   "text": "Power banks 20000mAh, wholesale & retail.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Power banks 20000mAh, wholesale & retail."
+    }
+   ],
+   "photo": "photos/photo_106@19-10-2026_01-46-35.png",
+   "width": 160,
+   "height": 160
+  },
+  {
+   "id": 105,
+   "type": "message",
+   "date": "2026-11-09T18:08:23",
+   "date_unixtime": "1794244103",
+   "from": "Tunde Gadgets",
+   "from_id": "user1002",
+   "text": "AirPods Pro 2, sealed.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "AirPods Pro 2, sealed."
+    }
+   ]
+  },
+  {
+   "id": 102,
+   "type": "message",
+   "date": "2026-11-21T18:29:37",
+   "date_unixtime": "1795282177",
+   "from": "Ada Phones",
+   "from_id": "user1001",
+   "text": "Samsung A54 just in. Pickup Ikeja or delivery.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Samsung A54 just in. Pickup Ikeja or delivery."
+    }
+   ],
+   "photo": "photos/photo_102@21-11-2026_18-29-37.png",
+   "width": 160,
+   "height": 160
+  },
+  {
+   "id": 101,
+   "type": "message",
+   "date": "2026-11-26T14:45:33",
+   "date_unixtime": "1795700733",
+   "from": "Ada Phones",
+   "from_id": "user1001",
+   "text": [
+    "iPhone 13 128GB, clean, ₦420k. DM ",
+    {
+     "type": "mention",
+     "text": "@adaphones"
+    }
+   ],
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "iPhone 13 128GB, clean, ₦420k. DM "
+    },
+    {
+     "type": "mention",
+     "text": "@adaphones"
+    }
+   ],
+   "photo": "photos/photo_101@26-11-2026_14-45-33.png",
+   "width": 160,
+   "height": 160
+  },
+  {
+   "id": 107,
+   "type": "message",
+   "date": "2026-12-03T18:53:11",
+   "date_unixtime": "1796320391",
+   "from": "Crypto King",
+   "from_id": "user1004",
+   "text": "Earn $500 daily!!! Message me",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Earn $500 daily!!! Message me"
+    }
+   ]
+  },
+  {
+   "id": 104,
+   "type": "message",
+   "date": "2026-12-10T06:56:14",
+   "date_unixtime": "1796882174",
+   "from": "Tunde Gadgets",
+   "from_id": "user1002",
+   "text": [
+    "Laptops! HP EliteBook 840 G6, call ",
+    {
+     "type": "phone",
+     "text": "+2348012345678"
+    }
+   ],
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Laptops! HP EliteBook 840 G6, call "
+    },
+    {
+     "type": "phone",
+     "text": "+2348012345678"
+    }
+   ],
+   "photo": "photos/photo_104@10-12-2026_06-56-14.png",
+   "width": 160,
+   "height": 160
+  },
+  {
+   "id": 108,
+   "type": "message",
+   "date": "2026-12-11T04:27:47",
+   "date_unixtime": "1796959667",
+   "from": "Gadget Hub Channel",
+   "from_id": "channel2001",
+   "text": "Weekly deals thread is up.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Weekly deals thread is up."
+    }
+   ]
+  },
+  {
+   "id": 103,
+   "type": "message",
+   "date": "2026-12-12T00:44:26",
+   "date_unixtime": "1797032666",
+   "from": "Ada Phones",
+   "from_id": "user1001",
+   "text": "Still available: Pixel 7, 256GB.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Still available: Pixel 7, 256GB."
+    }
+   ]
+  },
+  {
+   "id": 109,
+   "type": "message",
+   "date_unixtime": "1797275705",
+   "date": "",
+   "from": "Random Ray",
+   "from_id": "user999",
+   "media_type": "sticker",
+   "file": "(File not included.)",
+   "text": "",
+   "text_entities": []
+  }
+ ]
+}

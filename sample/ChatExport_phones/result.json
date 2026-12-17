@@ -1,0 +1,105 @@
+{
+ "name": "Phone Deals NG",
+ "type": "private_supergroup",
+ "id": 1800000002,
+ "messages": [
+  {
+   "id": 5000,
+   "type": "service",
+   "date": "2026-10-01T09:00:00",
+   "date_unixtime": "1791486905",
+   "actor": "Admin",
+   "actor_id": "user1",
+   "action": "pin_message",
+   "text": ""
+  },
+  {
+   "id": 5003,
+   "type": "message",
+   "date": "2026-11-11T04:47:43",
+   "date_unixtime": "1794368863",
+   "from": "Ada Phones",
+   "from_id": "user1001",
+   "text": "Still available: Pixel 7, 256GB.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Still available: Pixel 7, 256GB."
+    }
+   ]
+  },
+  {
+   "id": 5001,
+   "type": "message",
+   "date": "2026-11-20T17:42:29",
+   "date_unixtime": "1795192949",
+   "from": "Ada Phones",
+   "from_id": "user1001",
+   "text": [
+    "iPhone 13 128GB, clean, ₦420k. DM ",
+    {
+     "type": "mention",
+     "text": "@adaphones"
+    }
+   ],
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "iPhone 13 128GB, clean, ₦420k. DM "
+    },
+    {
+     "type": "mention",
+     "text": "@adaphones"
+    }
+   ],
+   "photo": "(File not included. Change data exporting settings to download.)",
+   "width": 160,
+   "height": 160
+  },
+  {
+   "id": 5002,
+   "type": "message",
+   "date": "2026-12-01T16:56:56",
+   "date_unixtime": "1796140616",
+   "from": "Ada Phones",
+   "from_id": "user1001",
+   "text": "Samsung A54 just in. Pickup Ikeja or delivery.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Samsung A54 just in. Pickup Ikeja or delivery."
+    }
+   ],
+   "photo": "(File not included. Change data exporting settings to download.)",
+   "width": 160,
+   "height": 160
+  },
+  {
+   "id": 5004,
+   "type": "message",
+   "date": "2026-12-12T23:39:50",
+   "date_unixtime": "1797115190",
+   "from": "Bola Bits",
+   "from_id": "user1005",
+   "text": "Used chargers, cheap.",
+   "text_entities": [
+    {
+     "type": "plain",
+     "text": "Used chargers, cheap."
+    }
+   ]
+  },
+  {
+   "id": 5005,
+   "type": "message",
+   "date_unixtime": "1797275705",
+   "date": "",
+   "from": "Random Ray",
+   "from_id": "user999",
+   "media_type": "sticker",
+   "file": "(File not included.)",
+   "text": "",
+   "text_entities": []
+  }
+ ]
+}
