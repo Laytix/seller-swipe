@@ -115,6 +115,9 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
 
   let minId = Infinity, maxId = -Infinity;
   const touched = new Set<Seller>();
+  // Sellers saved before usernames were collected (no `handles` yet): score every message once,
+  // even ones already counted, so re-loading an old export fills in their usernames.
+  const backfill = new Set<Seller>();
 
   for (const m of chat.messages || []) {
     if (!m || m.type !== 'message' || !m.from_id) continue;
@@ -147,6 +150,7 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
     }
 
     const mentions = contactsFrom(m);
+    if (!touched.has(s) && s.handles === undefined && s.total > 0) backfill.add(s);
 
     // Count each message once, even when exports overlap.
     if (!inRanges(g.ranges, mid)) {
@@ -155,8 +159,9 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
       g.posts++;
       stats.newPosts++;
       scoreHandles(s, text, mentions);
-    } else if (s.groups[gid] == null) {
-      s.groups[gid] = 0;
+    } else {
+      if (s.groups[gid] == null) s.groups[gid] = 0;
+      if (backfill.has(s)) scoreHandles(s, text, mentions);
     }
 
     if (t >= (s.last || 0)) { s.last = t; if (m.from) s.name = m.from; }
@@ -172,7 +177,11 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
     touched.add(s);
   }
 
-  touched.forEach(s => { trimPosts(s); pickHandle(s); });
+  touched.forEach(s => {
+    if (!s.handles) s.handles = {}; // marks the seller as scored, so later loads only add new messages
+    trimPosts(s);
+    pickHandle(s);
+  });
   if (maxId >= minId) g.ranges = mergeRanges(g.ranges.concat([[minId, maxId]]));
   g.loadedAt = Date.now();
   stats.groups.push(g.name);

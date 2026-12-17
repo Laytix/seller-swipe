@@ -27,7 +27,7 @@ Files are read in the browser and never uploaded. What's saved (in `localStorage
 - **Telegram exports are a manual step.** A Mini App can't read a group's history by itself. Automating that would need a bot added to each group plus a server (or a userbot/MTProto client), which is a later version.
 - Exports have no profile pictures and no usernames for senders. That's why profile photos only appear for public groups (through Telegram's post widget), and why the Mini App needs a username found in the seller's posts.
 - The username guess is a guess: a seller could write "DM @…" with someone else's handle. The card says where the username came from.
-- Usernames are found when an export is loaded. Data loaded before this feature gets them on the next export.
+- Usernames are found when an export is loaded. For sellers saved before this feature, load any export of their group again (even one you already loaded) to fill them in.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
 - Telegram sync holds choices and notes for up to about 1000 sellers (1024 keys of CloudStorage). Posts and photos don't sync.
 
