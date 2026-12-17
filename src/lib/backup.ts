@@ -1,16 +1,17 @@
 // Backup text (copy / save as file) and restore. Restored data is untrusted: everything is coerced.
 import { mergeRemote, cloudPushAll } from './cloud';
 import { mergeRanges } from './importer';
-import { sellerLink } from './links';
+import { latestPostLink, sellerHandle } from './links';
 import { getState, saveNow, update } from './store';
 import type { Group, Seller } from './types';
-import { cleanCounts, num, obj, plural, safeLink, str } from './util';
+import { cleanCounts, isUsername, num, obj, plural, safeLink, str } from './util';
 
 export function makeBackup() {
   const state = getState();
   const sellers: Record<string, unknown> = {};
   for (const s of Object.values(state.sellers)) {
-    sellers[s.id] = { name: s.name, groups: s.groups, total: s.total, first: s.first, last: s.last, contacts: s.contacts, link: sellerLink(state, s) || '' };
+    sellers[s.id] = { name: s.name, groups: s.groups, total: s.total, first: s.first, last: s.last, contacts: s.contacts,
+      link: latestPostLink(state, s) || '', handle: sellerHandle(state, s) || '' };
   }
   return { app: 'seller-swipe', v: 1, at: Date.now(), groups: state.groups, sellers, choices: state.choices, notes: state.notes };
 }
@@ -35,6 +36,7 @@ export function restoreBackup(text: string): string {
       const clean: Group = {
         id: gid, name: str(g.name, 300) || 'Unnamed group', type: str(g.type, 40), ranges: mergeRanges(ranges),
         first: num(g.first), last: num(g.last), posts: num(g.posts), loadedAt: num(g.loadedAt),
+        username: isUsername(str(g.username, 40)) ? str(g.username, 40) : undefined,
       };
       const mine = state.groups[gid];
       if (!mine) state.groups[gid] = clean;
@@ -43,12 +45,14 @@ export function restoreBackup(text: string): string {
         mine.posts = Math.max(mine.posts, clean.posts);
         mine.first = Math.min(mine.first || Infinity, clean.first || Infinity) || 0;
         mine.last = Math.max(mine.last || 0, clean.last);
+        if (!mine.username && clean.username) mine.username = clean.username;
       }
     }
     for (const [id, raw] of Object.entries(obj(b.sellers))) {
       const s = obj(raw);
       const groups = cleanCounts(s.groups);
       const link = safeLink(s.link);
+      const handle = isUsername(str(s.handle, 40)) ? str(s.handle, 40) : undefined;
       const mine: Seller | undefined = state.sellers[id];
       if (!mine) {
         added++;
@@ -56,11 +60,12 @@ export function restoreBackup(text: string): string {
           id, name: str(s.name, 200) || 'Unknown seller', groups, posts: [], total: num(s.total),
           first: num(s.first), last: num(s.last),
           contacts: (Array.isArray(s.contacts) ? s.contacts : []).filter((c): c is string => typeof c === 'string').slice(0, 6).map(c => c.slice(0, 60)),
-          cloudLink: link,
+          cloudLink: link, handle,
         };
       } else {
         for (const [gid, n] of Object.entries(groups)) if (mine.groups[gid] == null) { mine.groups[gid] = n; mine.total += n; }
         if (!mine.cloudLink && link) mine.cloudLink = link;
+        if (!mine.handle && handle) mine.handle = handle;
       }
     }
     const choices = obj(b.choices), notes = obj(b.notes);

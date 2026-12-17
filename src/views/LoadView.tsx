@@ -1,16 +1,41 @@
-import { Button, Cell, List, Section } from '@telegram-apps/telegram-ui';
+import { Button, Cell, Input, List, Section } from '@telegram-apps/telegram-ui';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { queue } from '../lib/actions';
 import { cloudPushAll } from '../lib/cloud';
-import { entriesFromFolder, forgetGroup, importFiles, sellersInGroup, summarize } from '../lib/importer';
+import { entriesFromFolder, forgetGroup, importFiles, sellersInGroup, setGroupUsername, summarize } from '../lib/importer';
 import { getState } from '../lib/store';
 import { askConfirm } from '../lib/telegram';
-import type { State } from '../lib/types';
+import { isPublicGroup, type Group, type State } from '../lib/types';
 import { fmtDate, plural } from '../lib/util';
 import { useToast } from '../toast';
 import type { View } from '../App';
 
 const folderPickerSupported = 'webkitdirectory' in document.createElement('input');
+
+/** Public groups: the @username lets cards show Telegram's own view of a post, with the seller's photo. */
+function GroupUsername({ group }: { group: Group }) {
+  const toast = useToast();
+  const [value, setValue] = useState(group.username ? '@' + group.username : '');
+  const save = () => {
+    if (!setGroupUsername(group.id, value)) { toast("That isn't a valid username. It looks like @lagosgadgets or t.me/lagosgadgets."); return; }
+    toast(value.trim() ? 'Saved. Cards from this group now show profile photos.' : 'Removed');
+  };
+  const changed = (group.username ? '@' + group.username : '') !== value.trim();
+  return (
+    <div className="group-username">
+      <p className="hint">
+        {group.username
+          ? 'Public group: cards show sellers’ posts as Telegram does, with their profile photo.'
+          : 'Public group. Add its @username (in Telegram: group info → link) to show sellers’ profile photos on their cards.'}
+      </p>
+      <div className="username-row">
+        <Input placeholder="@groupname" value={value} onChange={e => setValue(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') save(); }} />
+        <Button size="s" mode={changed ? 'filled' : 'bezeled'} disabled={!changed} onClick={save}>Save</Button>
+      </div>
+    </div>
+  );
+}
 
 export function LoadView({ state, go }: { state: State; go: (v: View) => void }) {
   const toast = useToast();
@@ -81,15 +106,17 @@ export function LoadView({ state, go }: { state: State; go: (v: View) => void })
         <Section header="Your groups">
           {groups.length === 0 && <Cell className="empty-cell">No groups loaded yet.</Cell>}
           {groups.map(g => (
-            <Cell
-              key={g.id}
-              multiline
-              subtitle={`${plural(g.posts, 'post')} · ${plural(sellersInGroup(g.id), 'seller')} · ${fmtDate(g.first)} – ${fmtDate(g.last)}`}
-              description={`Next export: set From to ${fmtDate(g.last, true)}`}
-              after={<Button mode="plain" size="s" className="danger" onClick={() => forget(g.id, g.name)}>Forget</Button>}
-            >
-              {g.name}
-            </Cell>
+            <div key={g.id}>
+              <Cell
+                multiline
+                subtitle={`${plural(g.posts, 'post')} · ${plural(sellersInGroup(g.id), 'seller')} · ${fmtDate(g.first)} – ${fmtDate(g.last)}`}
+                description={`Next export: set From to ${fmtDate(g.last, true)}`}
+                after={<Button mode="plain" size="s" className="danger" onClick={() => forget(g.id, g.name)}>Forget</Button>}
+              >
+                {g.name}
+              </Cell>
+              {isPublicGroup(g) && <GroupUsername group={g} />}
+            </div>
           ))}
         </Section>
       </List>

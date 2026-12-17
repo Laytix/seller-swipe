@@ -2,7 +2,7 @@
 import { addPhoto, photoKey } from './photos';
 import { getState, saveNow, update } from './store';
 import type { Group, Seller, State } from './types';
-import { plural } from './util';
+import { isUsername, plural } from './util';
 
 const KEEP_POSTS = 6;   // posts kept per seller (newest first)
 const MAX_TEXT = 700;   // characters kept per post
@@ -72,6 +72,35 @@ export function mergeRanges(ranges: [number, number][]): [number, number][] {
   return out;
 }
 
+// ---- Guessing a seller's own @username from their posts ----
+// Exports don't include usernames. Sellers often write "DM @me" or repeat the same handle,
+// so each mention scores 1, and 2 more when it follows a contact word.
+const CONTACT_WORDS = /(dm|inbox|pm|contact|message|msg|chat|call|text|reach|order|whatsapp|telegram|tg)\b[^@\n]{0,15}$/i;
+const MAX_HANDLES = 8;
+
+function scoreHandles(s: Seller, text: string, mentions: string[]) {
+  const seen = new Set<string>();
+  for (const m of mentions) {
+    if (!m.startsWith('@')) continue;
+    const handle = m.slice(1).toLowerCase();
+    if (!isUsername(handle) || handle.endsWith('bot') || seen.has(handle)) continue;
+    seen.add(handle);
+    const at = text.toLowerCase().indexOf('@' + handle);
+    const before = at > 0 ? text.slice(Math.max(0, at - 30), at) : '';
+    const h = s.handles || (s.handles = {});
+    h[handle] = (h[handle] || 0) + 1 + (CONTACT_WORDS.test(before) ? 2 : 0);
+  }
+}
+
+function pickHandle(s: Seller) {
+  const entries = Object.entries(s.handles || {}).sort((a, b) => b[1] - a[1]);
+  if (entries.length > MAX_HANDLES) s.handles = Object.fromEntries(entries.slice(0, MAX_HANDLES));
+  const best = entries[0];
+  // Needs a contact word, or the same handle in at least two posts.
+  if (best && best[1] >= 2) s.handle = best[0];
+  else delete s.handle;
+}
+
 function trimPosts(s: Seller) {
   s.posts.sort((a, b) => b.t - a.t);
   if (s.posts.length > KEEP_POSTS) s.posts.length = KEEP_POSTS;
@@ -117,12 +146,15 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
       stats.newSellers++;
     }
 
+    const mentions = contactsFrom(m);
+
     // Count each message once, even when exports overlap.
     if (!inRanges(g.ranges, mid)) {
       s.total++;
       s.groups[gid] = (s.groups[gid] || 0) + 1;
       g.posts++;
       stats.newPosts++;
+      scoreHandles(s, text, mentions);
     } else if (s.groups[gid] == null) {
       s.groups[gid] = 0;
     }
@@ -134,13 +166,13 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
       s.posts.push({ g: gid, m: mid, t, x: text.slice(0, MAX_TEXT), media: hasMedia ? 1 : 0, ph: photoRel });
       if (s.posts.length > KEEP_POSTS * 3) trimPosts(s);
     }
-    for (const c of contactsFrom(m)) {
+    for (const c of mentions) {
       if (!s.contacts.includes(c) && s.contacts.length < 6) s.contacts.push(c);
     }
     touched.add(s);
   }
 
-  touched.forEach(trimPosts);
+  touched.forEach(s => { trimPosts(s); pickHandle(s); });
   if (maxId >= minId) g.ranges = mergeRanges(g.ranges.concat([[minId, maxId]]));
   g.loadedAt = Date.now();
   stats.groups.push(g.name);
@@ -200,4 +232,19 @@ export function forgetGroup(gid: string) {
   }, { immediate: true });
 }
 
-export const sellersInGroup = (gid: string) => Object.values(getState().sellers).filter(s => s.groups[gid] != null).length;
+/** Save a public group's @username (accepts "name", "@name" or a t.me link). Returns false if it isn't valid. */
+export function setGroupUsername(gid: string, input: string): boolean {
+  const raw = input.trim()
+    .replace(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\//i, '')
+    .replace(/^@/, '')
+    .replace(/[/?#].*$/, '');
+  if (raw && !isUsername(raw)) return false;
+  update(state => {
+    const g = state.groups[gid];
+    if (!g) return;
+    if (raw) g.username = raw; else delete g.username;
+  }, { immediate: true });
+  return true;
+}
+
+export const sellersInGroup =(gid: string) => Object.values(getState().sellers).filter(s => s.groups[gid] != null).length;

@@ -1,10 +1,10 @@
 // Syncs choices + notes through Telegram CloudStorage (Mini App only).
 // One key per seller: "c_<sellerId>" -> {id, v, ca, n, na, nm, l}. Limits: 1024 keys, 4096 chars a value.
-import { sellerLink } from './links';
+import { latestPostLink, sellerHandle } from './links';
 import { getState, update } from './store';
 import { CLOUD } from './telegram';
 import { isChoice, type State } from './types';
-import { num, safeLink, str } from './util';
+import { isUsername, num, safeLink, str } from './util';
 
 export const cloudEnabled = !!CLOUD;
 
@@ -24,7 +24,8 @@ function cloudValue(id: string): string | null {
     id, v: c ? c.v : '', ca: c ? c.at : 0,
     n: n ? n.t : '', na: n ? n.at : 0,
     nm: s ? s.name.slice(0, 100) : '',
-    l: s ? sellerLink(state, s) || '' : '',
+    l: s ? latestPostLink(state, s) || '' : '',
+    h: s ? sellerHandle(state, s) || '' : '',
   };
   let out = JSON.stringify(rec);
   while (out.length > 4000 && rec.n) {
@@ -58,7 +59,7 @@ export function cloudPushAll() {
   new Set([...Object.keys(s.choices), ...Object.keys(s.notes)]).forEach(cloudPush);
 }
 
-export interface RemoteRecord { id?: unknown; v?: unknown; ca?: unknown; n?: unknown; na?: unknown; nm?: unknown; l?: unknown }
+export interface RemoteRecord { id?: unknown; v?: unknown; ca?: unknown; n?: unknown; na?: unknown; nm?: unknown; l?: unknown; h?: unknown }
 
 /**
  * Merge a choice/note record from another device or a backup. Newest wins.
@@ -75,11 +76,13 @@ export function mergeRemote(state: State, r: RemoteRecord): boolean {
   const n = state.notes[id];
   if (na && (!n || n.at < na)) state.notes[id] = { t: str(r.n), at: na };
   else if (n && n.at > na) localNewer = true;
+  const handle = typeof r.h === 'string' && isUsername(r.h) ? r.h : undefined;
   const s = state.sellers[id];
   if (!s) {
-    state.sellers[id] = { id, name: str(r.nm, 200) || 'Unknown seller', groups: {}, posts: [], total: 0, first: 0, last: 0, contacts: [], cloudLink: link };
-  } else if (link && !s.cloudLink) {
-    s.cloudLink = link;
+    state.sellers[id] = { id, name: str(r.nm, 200) || 'Unknown seller', groups: {}, posts: [], total: 0, first: 0, last: 0, contacts: [], cloudLink: link, handle };
+  } else {
+    if (link && !s.cloudLink) s.cloudLink = link;
+    if (handle && !s.handle) s.handle = handle;
   }
   return localNewer;
 }

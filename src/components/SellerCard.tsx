@@ -1,11 +1,12 @@
 import { Button, Textarea } from '@telegram-apps/telegram-ui';
 import { forwardRef } from 'react';
 import { TEXT_LIMIT } from '../lib/importer';
-import { postLink, sellerLink } from '../lib/links';
+import { latestPostLink, postLink, profileTarget } from '../lib/links';
 import { photoKey, photoUrl } from '../lib/photos';
 import { setNote } from '../lib/actions';
-import { openLink } from '../lib/telegram';
-import { CHOICES, type ChoiceValue, type Post, type Seller, type State } from '../lib/types';
+import { isDark, openLink } from '../lib/telegram';
+import { CHOICES, isPublicGroup, type ChoiceValue, type Post, type Seller, type State } from '../lib/types';
+import { TelegramPost } from './TelegramPost';
 import { fmtDate, initials, isUsername, plural } from '../lib/util';
 
 export function SellerAvatar({ seller, size = 48 }: { seller: Seller; size?: number }) {
@@ -56,7 +57,12 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
   const groups = Object.keys(s.groups).map(id => state.groups[id]).filter(Boolean);
   const note = state.notes[s.id]?.t ?? '';
   const choice = state.choices[s.id]?.v;
-  const link = sellerLink(state, s);
+  const profile = profileTarget(state, s);
+  const postUrl = latestPostLink(state, s);
+  // Newest post in a public group whose @username we know: Telegram can show it with their profile photo.
+  const embedPost = s.posts.find(p => state.groups[p.g]?.username);
+  const embedGroup = embedPost ? state.groups[embedPost.g] : undefined;
+  const publicWithoutName = !embedPost && groups.some(g => isPublicGroup(g) && !g.username);
   const meta = [
     s.total ? plural(s.total, 'post') : '',
     groups.length ? plural(groups.length, 'group') : '',
@@ -90,18 +96,31 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
         </div>
       )}
 
+      <div className="open-row">
+        {profile && <Button mode="filled" size="m" onClick={() => openLink(profile.url)}>{profile.label}</Button>}
+        {postUrl && <Button mode="bezeled" size="m" onClick={() => openLink(postUrl)}>Open latest post</Button>}
+      </div>
+      <p className="open-hint">
+        {profile ? profile.hint
+          : postUrl ? 'Opens their latest post in Telegram. Tap their avatar there to see the profile.'
+          : 'Basic groups have no message links. Find them in the group to see the profile.'}
+      </p>
+
+      {embedPost && embedGroup?.username && (
+        <div className="embed-wrap">
+          <div className="embed-label">As shown in Telegram, with their profile photo</div>
+          <TelegramPost username={embedGroup.username} messageId={embedPost.m} dark={isDark()} />
+        </div>
+      )}
+      {publicWithoutName && (
+        <p className="hint">This group is public. Add its @username on the Load tab to see sellers' profile photos here.</p>
+      )}
+
       <div className="posts">
         {s.posts.length
           ? s.posts.map(p => <PostView key={`${p.g}:${p.m}`} state={state} post={p} />)
           : <p className="hint">No posts on this device. Load the group export here to see them.</p>}
       </div>
-
-      <Button mode="bezeled" size="m" disabled={!link} onClick={() => openLink(link)}>Open in Telegram</Button>
-      <p className="open-hint">
-        {!link ? 'Basic groups have no message links. Find them in the group to see the profile.'
-          : link.startsWith('tg:') ? 'Opens their profile in Telegram Desktop.'
-          : 'Opens their latest post. Tap their avatar there to see the profile.'}
-      </p>
 
       <Textarea
         className="note"

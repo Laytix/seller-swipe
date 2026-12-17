@@ -24,6 +24,10 @@ export interface Seller {
   last: number;
   contacts: string[];              // @mentions and phone numbers seen in their posts
   cloudLink?: string;              // link learned from sync/backup when posts aren't on this device
+  /** Score per @username mentioned in their posts (lowercase, no @). Used to guess their own handle. */
+  handles?: Record<string, number>;
+  /** Their likely own username, guessed from their posts ("DM @x", or the same @x in several posts). */
+  handle?: string;
 }
 
 export interface Group {
@@ -35,7 +39,11 @@ export interface Group {
   last: number;
   posts: number;
   loadedAt?: number;
+  /** Public groups only: the group's @username (exports leave it out, so the user adds it). */
+  username?: string;
 }
+
+export const isPublicGroup = (g: Group) => /^public_/.test(g.type || '');
 
 export interface Choice { v: ChoiceValue; at: number }
 export interface Note { t: string; at: number }

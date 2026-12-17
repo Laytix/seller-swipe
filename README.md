@@ -12,16 +12,22 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
 1. In Telegram Desktop, open a group, then ⋮ → **Export chat history** → format **JSON**, and pick a **From** date (2 months back the first time). Tick **Photos** if you want pictures.
 2. In the app, go to **Load** → **Choose result.json**, or **Choose export folder (with photos)**. You can pick several files at once. Whole-account exports work too.
 3. Every person who posted becomes a seller card. The same person in several groups becomes one card. Each card shows their latest posts, the groups they post in, and any @usernames or phone numbers from their posts.
-4. **Swipe** right to keep, left to skip, or use the buttons. On a computer, use ← ↓ → and Z to undo. **Open in Telegram** opens the seller's latest post; tap their avatar there to see the profile.
-5. **Sellers** lists everyone by choice, with search.
-6. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
+4. **Swipe** right to keep, left to skip, or use the buttons. On a computer, use ← ↓ → and Z to undo, and O to open the seller in Telegram.
+5. **Checking a seller's profile:**
+   - **In a browser:** **Open profile** opens their profile straight in the Telegram app (`tg://user?id=…`). This works when Telegram knows them, which it usually does for people in groups you're in. **Open latest post** is the fallback: it opens the post, and you tap their avatar there. Both links skip the t.me web page.
+   - **In the Mini App:** Telegram only lets Mini Apps open `t.me` links, and those need a username. When a seller gives their own @username in their posts ("DM @…", or the same handle in several posts), the card shows **Open @username**. Otherwise it shows **Open latest post**, and the Mini App stays open while you look.
+   - **Public groups:** add the group's @username on the **Load** tab. Cards then show the seller's newest post the way Telegram shows it, **with their profile photo**, using Telegram's official post widget.
+6. **Sellers** lists everyone by choice, with search.
+7. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
 Files are read in the browser and never uploaded. What's saved (in `localStorage`): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
 
 ### Limits
 
 - **Telegram exports are a manual step.** A Mini App can't read a group's history by itself. Automating that would need a bot added to each group plus a server (or a userbot/MTProto client), which is a later version.
-- Exports have no profile pictures and no usernames for senders, which is why **Open in Telegram** goes through a post.
+- Exports have no profile pictures and no usernames for senders. That's why profile photos only appear for public groups (through Telegram's post widget), and why the Mini App needs a username found in the seller's posts.
+- The username guess is a guess: a seller could write "DM @…" with someone else's handle. The card says where the username came from.
+- Usernames are found when an export is loaded. Data loaded before this feature gets them on the next export.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
 - Telegram sync holds choices and notes for up to about 1000 sellers (1024 keys of CloudStorage). Posts and photos don't sync.
 

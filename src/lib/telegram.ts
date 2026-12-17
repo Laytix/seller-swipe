@@ -18,9 +18,25 @@ export function initTelegram() {
   if (tgAtLeast('7.7')) tg.disableVerticalSwipes(); // so swiping cards doesn't close the app
 }
 
+export function isDark(): boolean {
+  if (IN_TG && tg) return tg.colorScheme === 'dark';
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+}
+
 export function haptic(style: 'light' | 'medium' | 'heavy' = 'light') {
   if (!tgAtLeast('6.1')) return;
   try { tg!.HapticFeedback.impactOccurred(style); } catch { /* ignore */ }
+}
+
+/** Browser only: t.me links as tg:// so they open in the Telegram app directly, without a t.me web page. */
+export function toAppLink(url: string): string {
+  let m = /^https:\/\/t\.me\/c\/(\d+)\/(\d+)$/.exec(url);
+  if (m) return `tg://privatepost?channel=${m[1]}&post=${m[2]}`;
+  m = /^https:\/\/t\.me\/([A-Za-z0-9_]{4,32})\/(\d+)$/.exec(url);
+  if (m) return `tg://resolve?domain=${m[1]}&post=${m[2]}`;
+  m = /^https:\/\/t\.me\/([A-Za-z0-9_]{4,32})$/.exec(url);
+  if (m) return `tg://resolve?domain=${m[1]}`;
+  return url;
 }
 
 export function openLink(url: string | null | undefined) {
@@ -31,8 +47,9 @@ export function openLink(url: string | null | undefined) {
     else if (url.startsWith('https:')) tg.openLink(url);
     return;
   }
-  if (url.startsWith('tg:') || url.startsWith('tel:')) window.location.href = url;
-  else window.open(url, '_blank', 'noopener');
+  const app = toAppLink(url);
+  if (app.startsWith('tg:') || app.startsWith('tel:')) window.location.href = app;
+  else window.open(app, '_blank', 'noopener');
 }
 
 export function askConfirm(message: string): Promise<boolean> {

@@ -98,7 +98,13 @@ b { font-weight: 600; }
 .post-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
 .post img { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; margin: 4px 0 6px; }
 .media-note { color: var(--tgui--hint_color); font-size: 12px; font-style: italic; }
+.open-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.open-row > * { flex: 1 1 160px; }
 .open-hint { font-size: 12px; color: var(--tgui--hint_color); margin: -4px 0 0; }
+.embed-wrap { display: grid; gap: 4px; }
+.embed-label { font-size: 12px; color: var(--tgui--hint_color); }
+.tg-embed { min-height: 60px; }
+.tg-embed iframe { max-width: 100% !important; min-width: 0 !important; }
 .note { padding: 0 !important; }
 
 /* Pinned just above the tab bar while a long card scrolls. */
@@ -124,3 +130,9 @@ b { font-weight: 600; }
 .modal-body .choices { bottom: 0; }
 
 .toast { z-index: 20; bottom: calc(var(--tabbar-h) + 8px) !important; }
+
+/* Public-group username field on the Load tab */
+.group-username { padding: 0 16px 12px; }
+.group-username .hint { margin: 0 0 4px; }
+.username-row { display: flex; gap: 8px; align-items: center; }
+.username-row > :first-child { flex: 1; padding: 0 !important; }
