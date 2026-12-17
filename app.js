@@ -29,7 +29,7 @@ function haptic(style) {
 }
 
 function openLink(url) {
-  if (!url) return;
+  if (!url || !/^(https:|tg:|tel:)/.test(url)) return;
   if (IN_TG && url.startsWith('https://t.me/')) tg.openTelegramLink(url);
   else if (IN_TG) tg.openLink(url);
   else if (url.startsWith('tg:')) location.href = url;
@@ -105,6 +105,14 @@ const $$ = sel => Array.from(document.querySelectorAll(sel));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const choiceOf = id => (state.choices[id] ? state.choices[id].v : null);
+
+// Data from a pasted backup or from cloud sync is not trusted: coerce types and allow only Telegram links.
+const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const str = (v, max) => (typeof v === 'string' ? v : '').slice(0, max || 5000);
+const safeLink = l => (typeof l === 'string' &&
+  (/^https:\/\/t\.me\/[A-Za-z0-9_/+-]+$/.test(l) || /^tg:\/\/user\?id=\d+$/.test(l)) ? l : '');
+const cleanCounts = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {})
+  .map(([k, v]) => [String(k), num(v)]));
 
 function fmtDate(t, withYear) {
   if (!t) return '?';
@@ -380,19 +388,20 @@ function cloudFlush() {
 
 function mergeRemote(r) {
   // Shared by cloud sync and backup restore. Returns true when the local copy is newer (so it should be pushed).
-  if (!r || !r.id) return false;
-  const id = r.id;
+  if (!r || typeof r.id !== 'string' || !r.id) return false;
+  const id = r.id.slice(0, 200);
+  const ca = num(r.ca), na = num(r.na), link = safeLink(r.l);
   let localNewer = false;
   const c = state.choices[id];
-  if (r.v && (!c || c.at < r.ca)) state.choices[id] = { v: r.v, at: r.ca };
-  else if (c && c.at > (r.ca || 0)) localNewer = true;
+  if (CHOICES[r.v] && (!c || c.at < ca)) state.choices[id] = { v: r.v, at: ca };
+  else if (c && c.at > ca) localNewer = true;
   const n = state.notes[id];
-  if (r.na && (!n || n.at < r.na)) state.notes[id] = { t: r.n || '', at: r.na };
-  else if (n && n.at > (r.na || 0)) localNewer = true;
+  if (na && (!n || n.at < na)) state.notes[id] = { t: str(r.n), at: na };
+  else if (n && n.at > na) localNewer = true;
   if (!state.sellers[id]) {
-    state.sellers[id] = { id, name: r.nm || 'Unknown seller', groups: {}, posts: [], total: 0, first: 0, last: 0, contacts: [], cloudLink: r.l || '' };
-  } else if (r.l && !state.sellers[id].cloudLink) {
-    state.sellers[id].cloudLink = r.l;
+    state.sellers[id] = { id, name: str(r.nm, 200) || 'Unknown seller', groups: {}, posts: [], total: 0, first: 0, last: 0, contacts: [], cloudLink: link };
+  } else if (link && !state.sellers[id].cloudLink) {
+    state.sellers[id].cloudLink = link;
   }
   return localNewer;
 }
@@ -545,7 +554,7 @@ function cardHTML(s) {
       <div class="who"><h2>${esc(s.name)}</h2><div class="meta">${esc(metaBits.join(' · ') || 'Synced from your other device')}</div></div>
       ${choice ? `<span class="pill pill-${choice}">${CHOICES[choice]}</span>` : ''}
     </header>
-    ${groups.length ? `<div class="chips">${groups.map(g => `<span class="chip">${esc(g.name)} · ${s.groups[g.id]}</span>`).join('')}</div>` : ''}
+    ${groups.length ? `<div class="chips">${groups.map(g => `<span class="chip">${esc(g.name)} · ${esc(s.groups[g.id])}</span>`).join('')}</div>` : ''}
     ${s.contacts.length ? `<div class="contacts">Contacts in posts: ${s.contacts.map(contactHTML).join(', ')}</div>` : ''}
     <div class="posts">${s.posts.map(postHTML).join('') ||
       '<p class="hint">No posts on this device. Load the group export here to see them.</p>'}</div>
@@ -647,7 +656,7 @@ function renderLoad() {
   $('#groupList').innerHTML = groups.length
     ? groups.map(g => `<li class="group-item"><div>
         <b>${esc(g.name)}</b>
-        <div class="meta">${plural(g.posts, 'post')} · ${plural(sellersIn(g.id), 'seller')} · ${esc(fmtDate(g.first))} – ${esc(fmtDate(g.last))}</div>
+        <div class="meta">${esc(plural(g.posts, 'post'))} · ${esc(plural(sellersIn(g.id), 'seller'))} ·${esc(fmtDate(g.first))} – ${esc(fmtDate(g.last))}</div>
         <div class="hint">Next export: set From to ${esc(fmtDate(g.last, true))}</div>
       </div><button class="btn small ghost danger" data-act="forget" data-id="${esc(g.id)}">Forget</button></li>`).join('')
     : `<li class="empty-row">No groups loaded yet.</li>`;
@@ -760,31 +769,45 @@ function restoreBackup() {
   try { b = JSON.parse($('#restoreIn').value); } catch (_) { b = null; }
   if (!b || b.app !== 'seller-swipe') { toast("That doesn't look like a Seller Swipe backup."); return; }
 
-  for (const [gid, g] of Object.entries(b.groups || {})) {
+  const obj = o => (o && typeof o === 'object' ? o : {});
+  for (const [gid, raw] of Object.entries(obj(b.groups))) {
+    const g = obj(raw);
+    const ranges = (Array.isArray(g.ranges) ? g.ranges : [])
+      .filter(r => Array.isArray(r) && r.length === 2 && Number.isFinite(r[0]) && Number.isFinite(r[1]))
+      .map(r => [r[0], r[1]]);
+    const clean = { id: gid, name: str(g.name, 300) || 'Unnamed group', type: str(g.type, 40), ranges: mergeRanges(ranges),
+      first: num(g.first), last: num(g.last), posts: num(g.posts), loadedAt: num(g.loadedAt) };
     const mine = state.groups[gid];
-    if (!mine) state.groups[gid] = g;
+    if (!mine) state.groups[gid] = clean;
     else {
-      mine.ranges = mergeRanges(mine.ranges.concat(g.ranges || []));
-      mine.posts = Math.max(mine.posts, g.posts || 0);
-      mine.first = Math.min(mine.first || Infinity, g.first || Infinity) || 0;
-      mine.last = Math.max(mine.last || 0, g.last || 0);
+      mine.ranges = mergeRanges(mine.ranges.concat(clean.ranges));
+      mine.posts = Math.max(mine.posts, clean.posts);
+      mine.first = Math.min(mine.first || Infinity, clean.first || Infinity) || 0;
+      mine.last = Math.max(mine.last || 0, clean.last);
     }
   }
   let added = 0;
-  for (const [id, s] of Object.entries(b.sellers || {})) {
+  for (const [id, raw] of Object.entries(obj(b.sellers))) {
+    const s = obj(raw);
+    const groups = cleanCounts(s.groups);
+    const link = safeLink(s.link);
     const mine = state.sellers[id];
     if (!mine) {
       added++;
-      state.sellers[id] = { id, name: s.name, groups: s.groups || {}, posts: [], total: s.total || 0, first: s.first || 0, last: s.last || 0, contacts: s.contacts || [], cloudLink: s.link || '' };
+      state.sellers[id] = { id, name: str(s.name, 200) || 'Unknown seller', groups, posts: [], total: num(s.total),
+        first: num(s.first), last: num(s.last),
+        contacts: (Array.isArray(s.contacts) ? s.contacts : []).filter(c => typeof c === 'string').slice(0, 6).map(c => c.slice(0, 60)),
+        cloudLink: link };
     } else {
-      for (const [gid, n] of Object.entries(s.groups || {})) if (mine.groups[gid] == null) { mine.groups[gid] = n; mine.total += n; }
-      if (!mine.cloudLink && s.link) mine.cloudLink = s.link;
+      for (const [gid, n] of Object.entries(groups)) if (mine.groups[gid] == null) { mine.groups[gid] = n; mine.total += n; }
+      if (!mine.cloudLink && link) mine.cloudLink = link;
     }
   }
-  const ids = new Set([...Object.keys(b.choices || {}), ...Object.keys(b.notes || {})]);
+  const choices = obj(b.choices), notes = obj(b.notes);
+  const ids = new Set([...Object.keys(choices), ...Object.keys(notes)]);
   ids.forEach(id => {
-    const c = (b.choices || {})[id], n = (b.notes || {})[id];
-    mergeRemote({ id, v: c ? c.v : '', ca: c ? c.at : 0, n: n ? n.t : '', na: n ? n.at : 0 });
+    const c = obj(choices[id]), n = obj(notes[id]);
+    mergeRemote({ id, v: c.v, ca: c.at, n: n.t, na: n.at });
   });
   saveNow();
   cloudPushAll();
