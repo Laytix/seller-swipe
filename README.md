@@ -22,7 +22,11 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
    - **Tags:** add your own on any card (e.g. *phones*, *trusted*). Tags you've used before are one tap away. They sync between devices and are in backups.
    - The same person posting in several groups is one card: sellers are matched by their Telegram account ID, which is the same in every group.
    - **Deleted accounts** (exports name them "Deleted Account" or leave the name empty): the account can't be messaged, but their posts may hold a phone number or another @username. By default Swipe hides deleted accounts that left no contacts and shows a count; those that left contacts stay, marked **Deleted**. The **Accounts** filter (Swipe and Sellers) picks live only, deleted with contacts, or everyone. If a deleted account's phone number (last 10 digits) or @username also appears for a live seller, both cards say they're probably the same person, with a link to the other card. Contacts shared by more than 3 live sellers (a group admin's handle, say) are ignored for this.
-7. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
+7. **Export** (Sellers tab, above the list) exports the list as it's shown, with its filters and search: usually your Keep list, or one tag of it. Each seller comes with tags, note, phone numbers, username, a Telegram link (profile if they gave a username, else their latest post), groups, post count, dates and latest post.
+   - **Copy as text:** a numbered list to paste into Saved Messages or a note.
+   - **Copy for a spreadsheet:** paste into an empty Google Sheets or Excel sheet and each detail lands in its own column.
+   - **Save as CSV file:** browser only (the Mini App can't save files). Cells that start with = + - @, and phone numbers, get a leading apostrophe so spreadsheets keep them as text and never run them as formulas.
+8. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
 Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
 
@@ -60,6 +64,7 @@ Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for try
   - `store.ts` handles saving.
   - `cloud.ts` handles Telegram sync (choice/note slots and the compressed seller list); `pack.ts` compresses; `idb.ts` and `store.ts` keep data in IndexedDB.
   - `backup.ts`, `actions.ts` and `links.ts` cover backups, decisions and links back into Telegram.
+  - `exportList.ts` turns a list into text, spreadsheet rows or CSV.
   - `deleted.ts` spots deleted accounts and matches them to live ones by shared contacts.
   - `telegram.ts` wraps the Mini App API.
 - `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).

@@ -1,7 +1,9 @@
-import { Cell, Input, List, Modal, Section, SegmentedControl, Select } from '@telegram-apps/telegram-ui';
+import { Button, Cell, Input, List, Modal, Section, SegmentedControl, Select, Textarea } from '@telegram-apps/telegram-ui';
 import { useDeferredValue, useState } from 'react';
 import { decide } from '../lib/actions';
 import { isDeleted, leftContacts } from '../lib/deleted';
+import { exportFileName, toCsv, toText, toTsv } from '../lib/exportList';
+import { IN_TG } from '../lib/telegram';
 import { CHOICES, type ChoiceValue, type Seller, type State } from '../lib/types';
 import { fmtDate, plural } from '../lib/util';
 import { SellerAvatar, SellerCard } from '../components/SellerCard';
@@ -38,6 +40,8 @@ export function SellersView({ state, detail, setDetail }: Props) {
   const [groupFilter, setGroupFilter] = useState('all');
   const [sort, setSort] = useState<'recent' | 'posts' | 'name'>('recent');
   const [acct, setAcct] = useState<'all' | 'live' | 'contacts' | 'empty'>('all');
+  const [exporting, setExporting] = useState(false);
+  const [exportOut, setExportOut] = useState<{ text: string; info: string } | null>(null);
 
   const tabOf = (s: Seller): ListTab => state.choices[s.id]?.v ?? 'todo';
   const all = Object.values(state.sellers);
@@ -65,6 +69,40 @@ export function SellersView({ state, detail, setDetail }: Props) {
   const groups = Object.values(state.groups).sort((a, b) => a.name.localeCompare(b.name));
 
   const open = detail ? state.sellers[detail] : undefined;
+
+  // What's being exported, in words: "Keep list, tag phones, group X".
+  const listName = `${TABS.find(t => t.id === tab)!.label} list`;
+  const filterWords = [
+    tagFilter === 'none' ? 'no tag' : tagFilter !== 'all' && tagCounts.has(tagFilter) ? `tag ${tagFilter}` : '',
+    groupFilter !== 'all' && state.groups[groupFilter] ? state.groups[groupFilter].name : '',
+    acct === 'live' ? 'live accounts' : acct === 'contacts' ? 'deleted, with contacts' : acct === 'empty' ? 'deleted, no contacts' : '',
+    q ? `search "${q}"` : '',
+  ].filter(Boolean);
+  const exportTitle = [listName, ...filterWords].join(', ');
+
+  const copyOut = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setExportOut({ text, info: `Copied ${what}.` });
+      toast('Copied');
+    } catch {
+      setExportOut({ text, info: `Select the text below and copy it.` });
+    }
+  };
+  const copyText = () => copyOut(toText(state, rows, exportTitle),
+    `${plural(rows.length, 'seller')} as text. Paste into Saved Messages or a note; Telegram splits long messages by itself`);
+  const copySheet = () => copyOut(toTsv(state, rows),
+    `${plural(rows.length, 'row')}. Paste into an empty Google Sheets or Excel sheet: each detail lands in its own column`);
+  const saveCsv = () => {
+    const blob = new Blob([toCsv(state, rows)], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = exportFileName(exportTitle);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    setExportOut(null);
+    toast('Saved ' + a.download);
+  };
 
   return (
     <div className="view">
@@ -102,6 +140,13 @@ export function SellersView({ state, detail, setDetail }: Props) {
         </Select>
       </div>
 
+      {rows.length > 0 && (
+        <div className="export-row">
+          <span>{plural(rows.length, 'seller')}{filterWords.length ? (rows.length === 1 ? ' matches' : ' match') : ''}</span>
+          <button className="linkish" onClick={() => { setExportOut(null); setExporting(true); }}>Export</button>
+        </div>
+      )}
+
       <List className="list-flush">
         <Section footer={rows.length > MAX_ROWS ? `Showing ${MAX_ROWS} of ${rows.length}. Search to narrow it down.` : undefined}>
           {rows.length === 0 && <Cell className="empty-cell">{q || tagFilter !== 'all' || groupFilter !== 'all' || acct !== 'all' ? 'No matches.' : 'Nobody here yet.'}</Cell>}
@@ -123,6 +168,29 @@ export function SellersView({ state, detail, setDetail }: Props) {
           })}
         </Section>
       </List>
+
+      <Modal className="seller-modal" open={exporting} onOpenChange={o => { if (!o) setExporting(false); }} header={<Modal.Header>Export</Modal.Header>}>
+        {exporting && (
+          <div className="modal-body export-body">
+            <p><b>{exportTitle}</b>: {plural(rows.length, 'seller')}, in the order shown.</p>
+            <p className="hint">Each seller comes with their tags, note, phone numbers, username, a Telegram link (their profile if
+              they gave a username, otherwise their latest post), groups, post count, dates and their latest post.</p>
+            <div className="export-buttons">
+              <Button mode="filled" stretched onClick={copyText}>Copy as text</Button>
+              <Button mode="bezeled" stretched onClick={copySheet}>Copy for a spreadsheet</Button>
+              {!IN_TG && <Button mode="bezeled" stretched onClick={saveCsv}>Save as CSV file</Button>}
+            </div>
+            {IN_TG && <p className="hint">To get a file, open the app in a browser on your computer, where Save as CSV file is offered.
+              Or paste into Google Sheets and download from there.</p>}
+            {exportOut && (
+              <>
+                <p className="hint">{exportOut.info}</p>
+                <Textarea readOnly value={exportOut.text} rows={8} onFocus={e => e.currentTarget.select()} />
+              </>
+            )}
+          </div>
+        )}
+      </Modal>
 
       <Modal className="seller-modal" open={!!open} onOpenChange={o => { if (!o) setDetail(null); }} header={<Modal.Header />}>
         {open && (

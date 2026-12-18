@@ -165,3 +165,10 @@ b { font-weight: 600; }
 .account-note p { margin: 0; }
 .account-note p + p { margin-top: 4px; }
 .account-note.gone { border-left: 3px solid var(--tgui--hint_color, #8a8a8a); }
+
+/* Export */
+.export-row { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 4px 8px; font-size: 14px; color: var(--tgui--hint_color); }
+.export-row .linkish { font-weight: 600; }
+.export-body p { margin: 0 0 10px; }
+.export-buttons { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; }
+.export-body textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
