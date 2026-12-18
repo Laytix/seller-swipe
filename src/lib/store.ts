@@ -10,6 +10,7 @@ const LEGACY_KEY = 'sellerSwipe.v1';
 
 let state: State = emptyState();
 let version = 0;
+let queueVersion = 0; // changes when anything that affects the swipe order may have changed
 let useLocalStorage = false; // fallback when IndexedDB isn't available
 const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -17,6 +18,7 @@ let sellersDirty = false;
 let onSaveError: (() => void) | null = null;
 
 export const getState = () => state;
+export const getQueueVersion = () => queueVersion;
 
 function normalize(raw: Partial<State> | null | undefined): State {
   const base = emptyState();
@@ -48,6 +50,7 @@ export async function initStore() {
     useLocalStorage = true;
     try { state = normalize(JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null')); } catch { state = emptyState(); }
   }
+  queueVersion++;
   notify();
 }
 
@@ -82,8 +85,9 @@ export function saveNow() {
  * Change the state. Pass `{ sellers: false }` when only choices, notes, prefs or sync info change,
  * so the (large) seller records aren't rewritten.
  */
-export function update(mutate: (s: State) => void, opts: { immediate?: boolean; sellers?: boolean } = {}) {
+export function update(mutate: (s: State) => void, opts: { immediate?: boolean; sellers?: boolean; queue?: boolean } = {}) {
   mutate(state);
+  if (opts.queue !== false) queueVersion++;
   if (opts.sellers !== false) sellersDirty = true;
   clearTimeout(saveTimer);
   if (opts.immediate) saveNow();
@@ -96,6 +100,7 @@ export const touch = notify;
 
 export function resetState() {
   state = emptyState();
+  queueVersion++;
   clearTimeout(saveTimer);
   sellersDirty = false;
   localStorage.removeItem(LEGACY_KEY);

@@ -1,6 +1,6 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
 import { pushChoice, pushNote } from './cloud';
-import { getState, update } from './store';
+import { getQueueVersion, getState, update } from './store';
 import { haptic } from './telegram';
 import type { Choice, ChoiceValue, Seller, State } from './types';
 
@@ -11,7 +11,19 @@ export const canUndo = () => undoStack.length > 0;
 export const clearUndo = () => { undoStack.length = 0; pinned = null; };
 export const unpin = () => { pinned = null; };
 
+// Sorting tens of thousands of sellers on every render (e.g. each keystroke in a note) is slow on
+// phones, so the order is cached until something that affects it changes.
+let cached: { key: string; list: Seller[] } | null = null;
+
 export function queue(state: State): Seller[] {
+  const key = `${getQueueVersion()}|${pinned}`;
+  if (cached?.key === key) return cached.list;
+  const list = buildQueue(state);
+  cached = { key, list };
+  return list;
+}
+
+function buildQueue(state: State): Seller[] {
   const gf = state.prefs.group;
   const list = Object.values(state.sellers).filter(s =>
     !state.choices[s.id] && s.posts.length && (gf === 'all' || s.groups[gf] != null));
@@ -52,7 +64,7 @@ export function undo(): boolean {
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 export function setNote(id: string, text: string) {
-  update(s => { s.notes[id] = { t: text, at: Date.now() }; }, { sellers: false });
+  update(s => { s.notes[id] = { t: text, at: Date.now() }; }, { sellers: false, queue: false });
   clearTimeout(noteTimer);
   noteTimer = setTimeout(() => pushNote(id), 400);
 }

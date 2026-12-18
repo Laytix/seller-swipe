@@ -29,8 +29,8 @@ Files are read in the browser and never uploaded. What's saved (in the browser's
 - The username guess is a guess: a seller could write "DM @…" with someone else's handle. The card says where the username came from.
 - Usernames are found when an export is loaded. For sellers saved before this feature, load any export of their group again (even one you already loaded) to fill them in.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
-- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices and notes are packed into 160 shared keys, so they scale to tens of thousands of sellers. The seller list gets the rest (about 3.4 MB after compression): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
-- The computer that loaded the exports sends the list; other devices receive it. Sending 9,000 sellers is about 500 writes and takes under a minute.
+- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices and notes are packed into 288 shared keys (enough for about 45,000 decisions). The seller list gets the rest (about 2.9 MB after compression; tested with 30,600 sellers): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
+- The computer that loaded the exports sends the list; other devices receive it. Sending 30,000 sellers is about 720 writes, a minute or two.
 
 ## Run it locally
 

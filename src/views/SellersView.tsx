@@ -1,5 +1,5 @@
 import { Cell, Input, List, Modal, Section, SegmentedControl } from '@telegram-apps/telegram-ui';
-import { useState } from 'react';
+import { useDeferredValue, useState } from 'react';
 import { decide } from '../lib/actions';
 import { CHOICES, type ChoiceValue, type Seller, type State } from '../lib/types';
 import { fmtDate, plural } from '../lib/util';
@@ -11,6 +11,17 @@ const TABS: { id: ListTab; label: string }[] = [
   { id: 'keep', label: 'Keep' }, { id: 'maybe', label: 'Maybe' }, { id: 'skip', label: 'Skip' }, { id: 'todo', label: 'To do' },
 ];
 const MAX_ROWS = 300;
+
+// Lower-cased searchable text per seller, rebuilt only when the seller or note changes.
+const hay = new Map<string, { sig: string; text: string }>();
+function haystack(s: Seller, note: string): string {
+  const sig = `${s.total}|${s.posts.length}|${s.posts[0]?.m ?? ''}|${s.name}|${note}`;
+  const hit = hay.get(s.id);
+  if (hit?.sig === sig) return hit.text;
+  const text = [s.name, note, s.contacts.join(' '), ...s.posts.map(p => p.x)].join('\n').toLowerCase();
+  hay.set(s.id, { sig, text });
+  return text;
+}
 
 interface Props {
   state: State;
@@ -28,9 +39,9 @@ export function SellersView({ state, detail, setDetail }: Props) {
   const counts: Record<ListTab, number> = { keep: 0, maybe: 0, skip: 0, todo: 0 };
   all.forEach(s => { counts[tabOf(s)]++; });
 
-  const q = query.trim().toLowerCase();
-  const matches = (s: Seller) => !q || [s.name, state.notes[s.id]?.t ?? '', s.contacts.join(' '), ...s.posts.map(p => p.x)]
-    .join('\n').toLowerCase().includes(q);
+  // Typing stays responsive while tens of thousands of sellers are searched in the background.
+  const q = useDeferredValue(query).trim().toLowerCase();
+  const matches = (s: Seller) => !q || haystack(s, state.notes[s.id]?.t ?? '').includes(q);
   const rows = all.filter(s => tabOf(s) === tab && matches(s)).sort((a, b) => (b.last || 0) - (a.last || 0));
 
   const open = detail ? state.sellers[detail] : undefined;

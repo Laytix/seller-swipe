@@ -1,9 +1,9 @@
 // Telegram sync (Mini App only), through CloudStorage: 1024 keys of up to 4096 characters per user.
 // Layout:
-//   d00–d7f   choices, in 128 shared slots: { shortId: "<k|m|s|x><time in base 36>" }  (x = undone)
+//   d00–dff   choices, in 256 shared slots: { shortId: "<k|m|s|x><time in base 36>" }  (x = undone)
 //   n00–n1f   notes, in 32 shared slots:   { shortId: [text, time in base 36] }
 //   pm        manifest of the seller list:  { id, n pieces, len, sum, counts }
-//   p0–p849   the seller list: gzip + base64 JSON, split into 4000-character pieces
+//   p0–p719   the seller list: gzip + base64 JSON, split into 4000-character pieces
 //   c_<id>    the first version's one-key-per-seller format: merged once, then deleted
 // The computer that loads exports sends the seller list (with the newest posts of sellers still to
 // decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
@@ -17,11 +17,12 @@ import { isUsername, num, obj, safeLink, str } from './util';
 export const cloudEnabled = !!CLOUD;
 export const pileSupported = cloudEnabled && canCompress;
 
-const CHOICE_SLOTS = 128;
+const CHOICE_SLOTS = 256;
 const NOTE_SLOTS = 32;
 const VALUE_MAX = 4096;
 const PIECE = 4000;
-const MAX_PIECES = 850;            // 1024 keys − 160 slots − manifest − spare
+const MAX_PIECES = 720;            // 1024 keys − 288 slots − manifest − spare
+const MAX_KEYS = 1024;
 // Dev builds only: localStorage 'test.capacity' shrinks the space, to test trimming. Removed from production builds.
 const CAPACITY = (import.meta.env.DEV && Number(localStorage.getItem('test.capacity'))) || PIECE * MAX_PIECES;
 const NOTE_SYNC_MAX = 500;
@@ -277,20 +278,32 @@ const LEVELS: [number, number][] = [[3, 400], [2, 300], [1, 300], [1, 160]];
 
 async function fitList(state: State) {
   const prio = postPriority(state);
+  const pack = (k: number, postsEach: number, len: number) => gzipB64(buildList(state, prio, k, postsEach, len));
+  let fullLen = 0;
   for (const [postsEach, len] of LEVELS) {
-    const b64 = await gzipB64(buildList(state, prio, prio.length, postsEach, len));
+    const b64 = await pack(prio.length, postsEach, len);
     if (b64.length <= CAPACITY) return { b64, withPosts: prio.length, toDecide: prio.length, postsEach };
+    fullLen = b64.length;
   }
+  // Even one short post each doesn't fit: give posts to the most active sellers only.
   const [postsEach, len] = LEVELS[LEVELS.length - 1];
-  let lo = 0, hi = prio.length - 1;
-  let best = { b64: await gzipB64(buildList(state, prio, 0, postsEach, len)), withPosts: 0 };
-  if (best.b64.length > CAPACITY) throw new Error('Too many sellers to sync, even without posts.');
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const b64 = await gzipB64(buildList(state, prio, mid, postsEach, len));
-    if (b64.length <= CAPACITY) { best = { b64, withPosts: mid }; lo = mid + 1; } else hi = mid - 1;
-  }
-  return { ...best, toDecide: prio.length, postsEach };
+  const bare = await pack(0, postsEach, len);
+  if (bare.length > CAPACITY) throw new Error('Too many sellers to sync, even without posts.');
+  let best = { b64: bare, withPosts: 0 };
+  // Size grows about linearly with the number of sellers given posts: estimate, then search near it.
+  const P = prio.length;
+  let lo = 1, hi = P - 1;
+  const guess = Math.floor(P * (CAPACITY - bare.length) / (fullLen - bare.length));
+  const probes = [Math.floor(guess * 0.97), Math.min(P - 1, Math.ceil(guess * 1.03))];
+  const tryK = async (k: number) => {
+    const b64 = await pack(k, postsEach, len);
+    if (b64.length <= CAPACITY) { if (k > best.withPosts) best = { b64, withPosts: k }; lo = Math.max(lo, k + 1); }
+    else hi = Math.min(hi, k - 1);
+  };
+  for (const k of probes) if (k >= lo && k <= hi) await tryK(k);
+  // Stop when within 0.5% of the best possible: close enough, and each try costs a full compression.
+  while (lo <= hi && hi - lo > Math.max(20, P * 0.005)) await tryK((lo + hi) >> 1);
+  return { ...best, toDecide: P, postsEach };
 }
 
 /**
@@ -429,7 +442,7 @@ async function receiveList(force = false): Promise<boolean> {
   if (!raw) return false;
   const m = obj((() => { try { return JSON.parse(raw); } catch { return null; } })());
   const id = str(m.id, 40), n = num(m.n), len = num(m.len), sum = num(m.sum);
-  if (!id || !(n > 0) || n > MAX_PIECES || (!force && id === getState().sync.pileId)) return false;
+  if (!id || !(n > 0) || n > MAX_KEYS || (!force && id === getState().sync.pileId)) return false;
   if (!canCompress) { onError?.('This Telegram app is too old to receive the seller list. Update Telegram.'); return false; }
   const keys = Array.from({ length: n }, (_, i) => 'p' + i);
   setStatus({ phase: 'receiving', done: 0, total: n });
@@ -475,6 +488,13 @@ export async function cloudSync(opts: { force?: boolean } = {}): Promise<boolean
       });
       saveNow();
       await removeMany(legacy);
+    }
+
+    // Pieces beyond the current layout (from an earlier version) would crowd out choice slots.
+    const extra = keys.filter(k => /^p\d+$/.test(k) && Number(k.slice(1)) >= MAX_PIECES);
+    if (extra.length) {
+      await removeMany([...extra, 'pm']); // the list is incomplete without them; it is sent again below
+      if (keys.includes('pm')) keys.splice(keys.indexOf('pm'), 1);
     }
 
     const present = keys.filter(isSlotKey);
