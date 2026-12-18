@@ -35,7 +35,7 @@ export function toAppLink(url: string): string {
   m = /^https:\/\/t\.me\/([A-Za-z0-9_]{4,32})\/(\d+)$/.exec(url);
   if (m) return `tg://resolve?domain=${m[1]}&post=${m[2]}`;
   m = /^https:\/\/t\.me\/([A-Za-z0-9_]{4,32})$/.exec(url);
-  if (m) return `tg://resolve?domain=${m[1]}`;
+  if (m) return `tg://resolve?domain=${m[1]}&profile`; // documented: opens the profile rather than the chat
   return url;
 }
 

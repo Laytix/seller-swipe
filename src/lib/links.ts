@@ -40,29 +40,19 @@ export function sellerHandle(state: State, s: Seller | undefined): string | null
 export interface ProfileTarget { url: string; label: string; hint: string }
 
 /**
- * Fastest way to their profile:
- * - Browser: tg://user?id=… opens the profile in Telegram Desktop (if Telegram has seen them, e.g. in a shared group).
- * - Mini App: only t.me links are allowed, and those need a username, so use their own @handle when we found one.
+ * A direct way to their profile, which Telegram only offers by username: tg://resolve?domain=…&profile
+ * in a browser, t.me/<username> in the Mini App. (Links by numeric user ID, tg://user?id=…, only work as
+ * mentions inside Telegram messages, not from outside.) Without a username: open their latest post.
  */
 export function profileTarget(state: State, s: Seller | undefined): ProfileTarget | null {
-  if (!s) return null;
-  const uid = /^user(\d+)$/.exec(s.id);
-  if (!IN_TG && uid) {
-    return {
-      url: `tg://user?id=${uid[1]}`,
-      label: 'Open profile',
-      hint: "Opens their profile in the Telegram app. If Telegram says it can't find them, use Open latest post and tap their avatar.",
-    };
-  }
-  const handle = sellerHandle(state, s);
-  if (handle) {
-    return {
-      url: `https://t.me/${handle}`,
-      label: `Open @${handle}`,
-      hint: `@${handle} is the username they give in their posts, so it's very likely theirs. Check the name matches.`,
-    };
-  }
-  return null;
+  const handle = sellerHandle(state, s ?? undefined);
+  if (!handle) return null;
+  return {
+    url: `https://t.me/${handle}`,
+    label: `Open @${handle}`,
+    hint: `@${handle} is the username they give in their posts, so it's very likely theirs: check the name matches. ` +
+      (IN_TG ? 'Their profile is one tap away from the chat.' : 'Opens their profile in Telegram.'),
+  };
 }
 
 /** Best single link for the O key and for syncing: profile if we have one, else their latest post. */
