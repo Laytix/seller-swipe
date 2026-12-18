@@ -2,8 +2,9 @@
 // Layout:
 //   d00–dff   choices, in 256 shared slots: { shortId: "<k|m|s|x><time in base 36>" }  (x = undone)
 //   n00–n1f   notes, in 32 shared slots:   { shortId: [text, time in base 36] }
+//   t00–t1f   tags, in 32 shared slots:    { shortId: ["tag,tag", time in base 36] }
 //   pm        manifest of the seller list:  { id, n pieces, len, sum, counts }
-//   p0–p719   the seller list: gzip + base64 JSON, split into 4000-character pieces
+//   p0–p689   the seller list: gzip + base64 JSON, split into 4000-character pieces
 //   c_<id>    the first version's one-key-per-seller format: merged once, then deleted
 // The computer that loads exports sends the seller list (with the newest posts of sellers still to
 // decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
@@ -11,7 +12,7 @@ import { mergeRanges, TEXT_LIMIT } from './importer';
 import { canCompress, gunzipB64, gzipB64, hash32 } from './pack';
 import { getState, saveNow, touch, update } from './store';
 import { CLOUD } from './telegram';
-import { isChoice, type ChoiceValue, type Group, type Post, type Seller, type State } from './types';
+import { cleanTag, isChoice, MAX_TAGS, type ChoiceValue, type Group, type Post, type Seller, type State } from './types';
 import { isUsername, num, obj, safeLink, str } from './util';
 
 export const cloudEnabled = !!CLOUD;
@@ -19,9 +20,10 @@ export const pileSupported = cloudEnabled && canCompress;
 
 const CHOICE_SLOTS = 256;
 const NOTE_SLOTS = 32;
+const TAG_SLOTS = 32;
 const VALUE_MAX = 4096;
 const PIECE = 4000;
-const MAX_PIECES = 720;            // 1024 keys − 288 slots − manifest − spare
+const MAX_PIECES = 690;            // 1024 keys − 320 slots − manifest − spare
 const MAX_KEYS = 1024;
 // Dev builds only: localStorage 'test.capacity' shrinks the space, to test trimming. Removed from production builds.
 const CAPACITY = (import.meta.env.DEV && Number(localStorage.getItem('test.capacity'))) || PIECE * MAX_PIECES;
@@ -96,13 +98,15 @@ function longId(s: string): string | null {
   return null;
 }
 
-const slotOf = (prefix: 'd' | 'n', id: string) =>
-  prefix + (hash32(id) % (prefix === 'd' ? CHOICE_SLOTS : NOTE_SLOTS)).toString(16).padStart(2, '0');
+const SLOT_COUNT = { d: CHOICE_SLOTS, n: NOTE_SLOTS, t: TAG_SLOTS } as const;
+const slotOf = (prefix: 'd' | 'n' | 't', id: string) =>
+  prefix + (hash32(id) % SLOT_COUNT[prefix]).toString(16).padStart(2, '0');
 const ALL_SLOTS = [
   ...Array.from({ length: CHOICE_SLOTS }, (_, i) => 'd' + i.toString(16).padStart(2, '0')),
   ...Array.from({ length: NOTE_SLOTS }, (_, i) => 'n' + i.toString(16).padStart(2, '0')),
+  ...Array.from({ length: TAG_SLOTS }, (_, i) => 't' + i.toString(16).padStart(2, '0')),
 ];
-const isSlotKey = (k: string) => /^[dn][0-9a-f]{2}$/.test(k);
+const isSlotKey = (k: string) => /^[dnt][0-9a-f]{2}$/.test(k);
 
 const CODE: Record<ChoiceValue, string> = { keep: 'k', maybe: 'm', skip: 's' };
 const FROM_CODE: Record<string, ChoiceValue> = { k: 'keep', m: 'maybe', s: 'skip' };
@@ -120,9 +124,13 @@ function buildSlot(state: State, key: string): Slot {
       if (c && c.at >= u) out[shortId(id)] = CODE[c.v] + c.at.toString(36);
       else if (u) out[shortId(id)] = 'x' + u.toString(36);
     });
-  } else {
+  } else if (key[0] === 'n') {
     for (const [id, n] of Object.entries(state.notes)) {
       if (slotOf('n', id) === key) out[shortId(id)] = [n.t.slice(0, NOTE_SYNC_MAX), n.at.toString(36)];
+    }
+  } else {
+    for (const [id, ts] of Object.entries(state.tags)) {
+      if (slotOf('t', id) === key) out[shortId(id)] = [ts.t.join(','), ts.at.toString(36)];
     }
   }
   return out;
@@ -141,11 +149,17 @@ function mergeSlot(state: State, key: string, slot: Slot) {
       if (at <= Math.max(c?.at || 0, u)) continue;
       if (val[0] === 'x') { delete state.choices[id]; state.undone[id] = at; }
       else if (FROM_CODE[val[0]]) { state.choices[id] = { v: FROM_CODE[val[0]], at }; delete state.undone[id]; }
-    } else {
+    } else if (key[0] === 'n') {
       if (!Array.isArray(val)) continue;
       const at = parseInt(str(val[1], 20), 36);
       if (!(at > 0) || (state.notes[id]?.at || 0) >= at) continue;
       state.notes[id] = { t: str(val[0], NOTE_SYNC_MAX), at };
+    } else {
+      if (!Array.isArray(val)) continue;
+      const at = parseInt(str(val[1], 20), 36);
+      if (!(at > 0) || (state.tags[id]?.at || 0) >= at) continue;
+      const t = [...new Set(str(val[0], 2000).split(',').map(cleanTag).filter(Boolean))].slice(0, MAX_TAGS).sort();
+      state.tags[id] = { t, at };
     }
   }
 }
@@ -208,6 +222,7 @@ function schedule(key: string) {
 
 export const pushChoice = (id: string) => schedule(slotOf('d', id));
 export const pushNote = (id: string) => schedule(slotOf('n', id));
+export const pushTags = (id: string) => schedule(slotOf('t', id));
 
 /** After a restore: send every choice and note. */
 export function cloudPushAll() {
@@ -215,6 +230,7 @@ export function cloudPushAll() {
   const s = getState();
   [...Object.keys(s.choices), ...Object.keys(s.undone)].forEach(pushChoice);
   Object.keys(s.notes).forEach(pushNote);
+  Object.keys(s.tags).forEach(pushTags);
 }
 
 // ---------- backups and the first version's records ----------

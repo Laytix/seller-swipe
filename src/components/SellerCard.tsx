@@ -1,11 +1,12 @@
 import { Button, Textarea } from '@telegram-apps/telegram-ui';
+import { useState } from 'react';
 import { forwardRef } from 'react';
 import { TEXT_LIMIT } from '../lib/importer';
 import { latestPostLink, postLink, profileTarget } from '../lib/links';
 import { photoKey, photoUrl } from '../lib/photos';
-import { setNote } from '../lib/actions';
+import { addTag, allTags, removeTag, setNote } from '../lib/actions';
 import { isDark, openLink } from '../lib/telegram';
-import { CHOICES, isPublicGroup, type ChoiceValue, type Post, type Seller, type State } from '../lib/types';
+import { CHOICES, cleanTag, isPublicGroup, MAX_TAGS, type ChoiceValue, type Post, type Seller, type State } from '../lib/types';
 import { TelegramPost } from './TelegramPost';
 import { fmtDate, initials, isUsername, plural } from '../lib/util';
 
@@ -45,6 +46,38 @@ function Contact({ value }: { value: string }) {
       : <span>{value}</span>;
   }
   return <a href={`tel:${value.replace(/[^\d+]/g, '')}`}>{value}</a>;
+}
+
+/** The seller's tags (tap to remove), the most used other tags (tap to add), and a field for new ones. */
+function Tags({ state, seller }: { state: State; seller: Seller }) {
+  const [text, setText] = useState('');
+  const mine = state.tags[seller.id]?.t ?? [];
+  const suggestions = allTags(state).map(x => x.tag).filter(t => !mine.includes(t));
+  const typed = cleanTag(text);
+  const shown = (typed ? suggestions.filter(t => t.includes(typed)) : suggestions).slice(0, 10);
+  const add = (t: string) => { if (cleanTag(t) && mine.length < MAX_TAGS) addTag(state, seller.id, t); setText(''); };
+  return (
+    <div className="tags">
+      <div className="tags-head">Tags</div>
+      <div className="chips">
+        {mine.map(t => (
+          <button key={t} type="button" className="tag on" aria-label={`Remove tag ${t}`} onClick={() => removeTag(state, seller.id, t)}>{t} ✕</button>
+        ))}
+        {shown.map(t => (
+          <button key={t} type="button" className="tag" aria-label={`Add tag ${t}`} onClick={() => add(t)}>+ {t}</button>
+        ))}
+        <input
+          className="tag-input"
+          placeholder={mine.length || suggestions.length ? 'New tag' : 'Add a tag, e.g. phones'}
+          value={text}
+          maxLength={40}
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(text); } }}
+          onBlur={() => { if (typed) add(text); }}
+        />
+      </div>
+    </div>
+  );
 }
 
 interface Props {
@@ -130,6 +163,8 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
         rows={2}
         onChange={e => setNote(s.id, e.target.value)}
       />
+
+      <Tags state={state} seller={s} />
 
       <div className="choices">
         {(['skip', 'maybe', 'keep'] as const).map(v => (

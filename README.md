@@ -17,7 +17,10 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
    - **In a browser:** **Open profile** opens their profile straight in the Telegram app (`tg://user?id=…`). This works when Telegram knows them, which it usually does for people in groups you're in. **Open latest post** is the fallback: it opens the post, and you tap their avatar there. Both links skip the t.me web page.
    - **In the Mini App:** Telegram only lets Mini Apps open `t.me` links, and those need a username. When a seller gives their own @username in their posts ("DM @…", or the same handle in several posts), the card shows **Open @username**. Otherwise it shows **Open latest post**, and the Mini App stays open while you look.
    - **Public groups:** add the group's @username on the **Load** tab. Cards then show the seller's newest post the way Telegram shows it, **with their profile photo**, using Telegram's official post widget.
-6. **Sellers** lists everyone by choice, with search.
+6. **Sellers** lists everyone by choice (Keep / Maybe / Skip / To do), with search and filters by **tag**, **group** and sort (last posted, most posts, name). Tags show on each row.
+   - **Swipe filters:** **Posts** (2+, 3+, 5+, 10+) and **Active** (last 7 / 30 / 90 days, counted back from your newest loaded post) cut the pile; the count shows how many are hidden.
+   - **Tags:** add your own on any card (e.g. *phones*, *trusted*). Tags you've used before are one tap away. They sync between devices and are in backups.
+   - The same person posting in several groups is one card: sellers are matched by their Telegram account ID, which is the same in every group.
 7. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
 Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
@@ -29,8 +32,8 @@ Files are read in the browser and never uploaded. What's saved (in the browser's
 - The username guess is a guess: a seller could write "DM @…" with someone else's handle. The card says where the username came from.
 - Usernames are found when an export is loaded. For sellers saved before this feature, load any export of their group again (even one you already loaded) to fill them in.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
-- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices and notes are packed into 288 shared keys (enough for about 45,000 decisions). The seller list gets the rest (about 2.9 MB after compression; tested with 30,600 sellers): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
-- The computer that loaded the exports sends the list; other devices receive it. Sending 30,000 sellers is about 720 writes, a minute or two.
+- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices, notes and tags are packed into 320 shared keys (enough for about 45,000 decisions). The seller list gets the rest (about 2.8 MB after compression; tested with 30,600 sellers): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
+- The computer that loaded the exports sends the list; other devices receive it. Sending 30,000 sellers is about 690 writes, a minute or two.
 
 ## Run it locally
 

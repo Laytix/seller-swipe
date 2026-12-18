@@ -1,8 +1,8 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
-import { pushChoice, pushNote } from './cloud';
+import { pushChoice, pushNote, pushTags } from './cloud';
 import { getQueueVersion, getState, update } from './store';
 import { haptic } from './telegram';
-import type { Choice, ChoiceValue, Seller, State } from './types';
+import { cleanTag, MAX_TAGS, type Choice, type ChoiceValue, type Seller, type State } from './types';
 
 const undoStack: { id: string; prev: Choice | null }[] = [];
 let pinned: string | null = null; // seller to show first after an undo
@@ -13,27 +13,45 @@ export const unpin = () => { pinned = null; };
 
 // Sorting tens of thousands of sellers on every render (e.g. each keystroke in a note) is slow on
 // phones, so the order is cached until something that affects it changes.
-let cached: { key: string; list: Seller[] } | null = null;
+let cached: { key: string; list: Seller[]; hidden: number } | null = null;
 
-export function queue(state: State): Seller[] {
+function cachedQueue(state: State) {
   const key = `${getQueueVersion()}|${pinned}`;
-  if (cached?.key === key) return cached.list;
-  const list = buildQueue(state);
-  cached = { key, list };
-  return list;
+  if (cached?.key !== key) cached = { key, ...buildQueue(state) };
+  return cached;
 }
 
-function buildQueue(state: State): Seller[] {
-  const gf = state.prefs.group;
-  const list = Object.values(state.sellers).filter(s =>
-    !state.choices[s.id] && s.posts.length && (gf === 'all' || s.groups[gf] != null));
+/**
+ * When the newest loaded post was made (unix seconds). "Active in the last N days" counts back from
+ * here rather than from today, so an export from a while ago still filters sensibly.
+ */
+export function newestPost(state: State): number {
+  let t = 0;
+  for (const g of Object.values(state.groups)) if (g.last > t) t = g.last;
+  return Math.min(t || Date.now() / 1000, Date.now() / 1000);
+}
+
+/** Sellers left to swipe, in order, after the Group / Posts / Active filters. */
+export const queue = (state: State): Seller[] => cachedQueue(state).list;
+/** How many sellers left to decide the Posts / Active filters are hiding. */
+export const hiddenByFilters = (state: State): number => cachedQueue(state).hidden;
+
+function buildQueue(state: State): { list: Seller[]; hidden: number } {
+  const { group: gf, minPosts, days } = state.prefs;
+  const since = days > 0 ? newestPost(state) - days * 86400 : 0;
+  let hidden = 0;
+  const list = Object.values(state.sellers).filter(s => {
+    if (state.choices[s.id] || !s.posts.length || (gf !== 'all' && s.groups[gf] == null)) return false;
+    if (s.total < minPosts || s.last < since) { hidden++; return false; }
+    return true;
+  });
   if (state.prefs.sort === 'recent') list.sort((a, b) => b.last - a.last);
   else list.sort((a, b) => b.total - a.total || b.last - a.last);
   if (pinned) {
     const i = list.findIndex(s => s.id === pinned);
     if (i > 0) list.unshift(list.splice(i, 1)[0]);
   }
-  return list;
+  return { list, hidden };
 }
 
 export function decide(id: string, v: ChoiceValue) {
@@ -67,4 +85,24 @@ export function setNote(id: string, text: string) {
   update(s => { s.notes[id] = { t: text, at: Date.now() }; }, { sellers: false, queue: false });
   clearTimeout(noteTimer);
   noteTimer = setTimeout(() => pushNote(id), 400);
+}
+
+/** Replace a seller's tags. */
+export function setTags(id: string, tags: string[]) {
+  const clean = [...new Set(tags.map(cleanTag).filter(Boolean))].slice(0, MAX_TAGS).sort();
+  update(s => { s.tags[id] = { t: clean, at: Date.now() }; }, { sellers: false, queue: false });
+  pushTags(id);
+}
+
+export const addTag = (state: State, id: string, tag: string) => setTags(id, [...(state.tags[id]?.t ?? []), tag]);
+export const removeTag = (state: State, id: string, tag: string) => setTags(id, (state.tags[id]?.t ?? []).filter(t => t !== tag));
+
+/** Every tag in use, most used first. */
+export function allTags(state: State): { tag: string; n: number }[] {
+  const n = new Map<string, number>();
+  for (const [id, ts] of Object.entries(state.tags)) {
+    if (!state.sellers[id]) continue;
+    ts.t.forEach(t => n.set(t, (n.get(t) || 0) + 1));
+  }
+  return [...n].map(([tag, c]) => ({ tag, n: c })).sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag));
 }

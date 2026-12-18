@@ -1,11 +1,11 @@
 import { Button, Placeholder, Select } from '@telegram-apps/telegram-ui';
 import { useEffect, useRef } from 'react';
-import { canUndo, decide, queue, undo, unpin } from '../lib/actions';
+import { canUndo, decide, hiddenByFilters, newestPost, queue, undo, unpin } from '../lib/actions';
 import { sellerLink } from '../lib/links';
 import { update } from '../lib/store';
 import { openLink } from '../lib/telegram';
 import type { ChoiceValue, State } from '../lib/types';
-import { plural } from '../lib/util';
+import { fmtDate, plural } from '../lib/util';
 import { SellerCard } from '../components/SellerCard';
 import { useToast } from '../toast';
 import type { View } from '../App';
@@ -108,13 +108,26 @@ export function SwipeView({ state, go }: { state: State; go: (v: View) => void }
   const groups = Object.values(state.groups).sort((a, b) => a.name.localeCompare(b.name));
   const groupValue = state.prefs.group === 'all' || state.groups[state.prefs.group] ? state.prefs.group : 'all';
 
+  const hidden = hiddenByFilters(state);
+  const filtered = state.prefs.minPosts > 1 || state.prefs.days > 0;
+  const setPref = (fn: (p: State['prefs']) => void) => { unpin(); update(s => fn(s.prefs), { sellers: false }); };
+  const clearFilters = () => setPref(p => { p.minPosts = 1; p.days = 0; });
+
   let body;
   if (current) {
     body = (
       <>
-        <p className="progress">{plural(list.length, 'seller')} to go</p>
+        <p className="progress">{plural(list.length, 'seller')} to go{hidden ? ` · ${hidden.toLocaleString('en')} hidden by filters` : ''}</p>
         <SellerCard key={current.id} ref={cardRef} state={state} seller={current} onChoose={choose} />
       </>
+    );
+  } else if (hidden) {
+    body = (
+      <Placeholder
+        header="Nobody left with these filters"
+        description={`${plural(hidden, 'more seller')} left to decide ${hidden === 1 ? 'is' : 'are'} hidden by the Posts or Active filter.`}
+        action={<Button onClick={clearFilters}>Show everyone</Button>}
+      />
     );
   } else {
     const withPosts = Object.values(state.sellers).filter(s => s.posts.length).length;
@@ -160,11 +173,32 @@ export function SwipeView({ state, go }: { state: State; go: (v: View) => void }
           {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
         </Select>
         <Select header="Order" value={state.prefs.sort}
-          onChange={e => { unpin(); update(s => { s.prefs.sort = e.target.value === 'recent' ? 'recent' : 'active'; }, { sellers: false }); }}>
+          onChange={e => setPref(p => { p.sort = e.target.value === 'recent' ? 'recent' : 'active'; })}>
           <option value="active">Most posts</option>
           <option value="recent">Newest</option>
         </Select>
+        <Select header="Posts" value={String(state.prefs.minPosts)}
+          onChange={e => setPref(p => { p.minPosts = Number(e.target.value) || 1; })}>
+          <option value="1">Any number</option>
+          <option value="2">2 or more</option>
+          <option value="3">3 or more</option>
+          <option value="5">5 or more</option>
+          <option value="10">10 or more</option>
+        </Select>
+        <Select header="Active" value={String(state.prefs.days)}
+          onChange={e => setPref(p => { p.days = Number(e.target.value) || 0; })}>
+          <option value="0">Any time</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </Select>
       </div>
+      {filtered && (
+        <div className="filter-note">
+          Filters on.{state.prefs.days > 0 ? ` Active counts back from your newest loaded post (${fmtDate(newestPost(state))}).` : ''}{' '}
+          <button className="linkish" onClick={clearFilters}>Clear</button>
+        </div>
+      )}
       {canUndo() && <div className="undo-row"><Button mode="plain" size="s" onClick={doUndo}>Undo last choice</Button></div>}
       {body}
       <p className="keys">Keys: ← skip · ↓ maybe · → keep · O open · Z undo</p>

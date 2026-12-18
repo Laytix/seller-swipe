@@ -3,7 +3,7 @@ import { cloudPushAll, markListChanged, mergeRemote } from './cloud';
 import { mergeRanges } from './importer';
 import { latestPostLink, sellerHandle } from './links';
 import { getState, saveNow, update } from './store';
-import type { Group, Seller } from './types';
+import { cleanTag, MAX_TAGS, type Group, type Seller } from './types';
 import { cleanCounts, isUsername, num, obj, plural, safeLink, str } from './util';
 
 export function makeBackup() {
@@ -13,7 +13,7 @@ export function makeBackup() {
     sellers[s.id] = { name: s.name, groups: s.groups, total: s.total, first: s.first, last: s.last, contacts: s.contacts,
       link: latestPostLink(state, s) || '', handle: sellerHandle(state, s) || '' };
   }
-  return { app: 'seller-swipe', v: 1, at: Date.now(), groups: state.groups, sellers, choices: state.choices, notes: state.notes };
+  return { app: 'seller-swipe', v: 1, at: Date.now(), groups: state.groups, sellers, choices: state.choices, notes: state.notes, tags: state.tags };
 }
 
 export function backupFileName() {
@@ -67,6 +67,12 @@ export function restoreBackup(text: string): string {
         if (!mine.cloudLink && link) mine.cloudLink = link;
         if (!mine.handle && handle) mine.handle = handle;
       }
+    }
+    for (const [id, raw] of Object.entries(obj(b.tags))) {
+      const ts = obj(raw), at = num(ts.at);
+      if (!at || (state.tags[id]?.at || 0) >= at || id.length > 200) continue;
+      const t = (Array.isArray(ts.t) ? ts.t : []).filter((x): x is string => typeof x === 'string').map(cleanTag).filter(Boolean);
+      state.tags[id] = { t: [...new Set(t)].slice(0, MAX_TAGS).sort(), at };
     }
     const choices = obj(b.choices), notes = obj(b.notes);
     const ids = new Set([...Object.keys(choices), ...Object.keys(notes)]);

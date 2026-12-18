@@ -51,7 +51,22 @@ export const isPublicGroup = (g: Group) => /^public_/.test(g.type || '');
 
 export interface Choice { v: ChoiceValue; at: number }
 export interface Note { t: string; at: number }
-export interface Prefs { sort: 'active' | 'recent'; group: string }
+export interface Prefs {
+  sort: 'active' | 'recent';
+  group: string;
+  minPosts: number;   // Swipe filter: only sellers with at least this many posts
+  days: number;       // Swipe filter: only sellers who posted in the last N days (0 = any time)
+}
+
+/** A seller's tags (lower case), and when they last changed (for sync). */
+export interface TagSet { t: string[]; at: number }
+export const MAX_TAGS = 20;
+export const TAG_MAX_LEN = 24;
+
+/** Normalise a typed tag: lower case, letters/numbers/spaces/&-, single spaces. '' if nothing is left. */
+export function cleanTag(raw: string): string {
+  return raw.toLowerCase().replace(/[^\p{L}\p{N} &-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, TAG_MAX_LEN).trim();
+}
 
 /** What was last sent to / received from Telegram sync. */
 export interface SyncInfo {
@@ -72,10 +87,11 @@ export interface State {
   prefs: Prefs;
   /** Choices removed by Undo, with when: lets other devices learn the removal. */
   undone: Record<string, number>;
+  tags: Record<string, TagSet>;
   sync: SyncInfo;
 }
 
 export const emptyState = (): State => ({
-  v: 1, groups: {}, sellers: {}, choices: {}, notes: {}, prefs: { sort: 'active', group: 'all' },
-  undone: {}, sync: {},
+  v: 1, groups: {}, sellers: {}, choices: {}, notes: {}, prefs: { sort: 'active', group: 'all', minPosts: 1, days: 0 },
+  undone: {}, tags: {}, sync: {},
 });

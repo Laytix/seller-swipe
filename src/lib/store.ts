@@ -27,6 +27,7 @@ function normalize(raw: Partial<State> | null | undefined): State {
     ...base, ...raw,
     prefs: { ...base.prefs, ...(raw.prefs || {}) },
     undone: raw.undone || {},
+    tags: raw.tags || {},
     sync: raw.sync || {},
   };
 }
