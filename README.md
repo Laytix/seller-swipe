@@ -77,7 +77,10 @@ Saved data uses the same browser storage key as the first (plain JS) version, so
 
 ## Deploying
 
-Every push to `main` runs `.github/workflows/deploy.yml`, which builds the site and publishes it to GitHub Pages at https://laytix.github.io/seller-swipe/.
+Every push to `main` deploys to two places:
+
+- **Vercel: https://seller-swipe.vercel.app/** (the address the Mini App uses). Vercel builds from the repository by itself.
+- **GitHub Pages: https://laytix.github.io/seller-swipe/**, built by `.github/workflows/deploy.yml`. Some internet providers block GitHub Pages, which is why the Mini App points at Vercel.
 
 ## Make it a Telegram Mini App
 
