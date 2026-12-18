@@ -1,6 +1,7 @@
 // Telegram sync (Mini App only), through CloudStorage: 1024 keys of up to 4096 characters per user.
 // Layout:
-//   d00–dff   choices, in 256 shared slots: { shortId: "<k|m|s|x><time in base 36>" }  (x = undone)
+//   d00–dff   choices, in 256 shared slots: { shortId: "<K|M|S|X><seconds since 2023-11-14, base 36>" }  (X = undone)
+//             (first versions wrote "<k|m|s|x><milliseconds, base 36>" under u<digits> ids: still read, rewritten on sync)
 //   n00–n1f   notes, in 32 shared slots:   { shortId: [text, time in base 36] }
 //   t00–t1f   tags, in 32 shared slots:    { shortId: ["tag,tag", time in base 36] }
 //   a00–a07   sellers you added by hand:   { shortId: [time, name, username, link, where, group id] } or [time] once removed
@@ -93,10 +94,14 @@ async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>)
 
 // ---------- choice and note slots ----------
 
+// User ids are written in base 36 ("v" + 7 characters instead of "u" + 10 digits): with 50k+ sellers
+// decided, the choice slots would otherwise fill up.
 const shortId = (id: string) =>
-  /^user\d+$/.test(id) ? 'u' + id.slice(4) : /^channel\d+$/.test(id) ? 'c' + id.slice(7) : '!' + id;
+  /^user\d{1,15}$/.test(id) ? 'v' + Number(id.slice(4)).toString(36)
+    : /^channel\d+$/.test(id) ? 'c' + id.slice(7) : '!' + id;
 function longId(s: string): string | null {
   const rest = s.slice(1);
+  if (s[0] === 'v' && /^[0-9a-z]{1,10}$/.test(rest)) return 'user' + parseInt(rest, 36);
   if (s[0] === 'u' && /^\d+$/.test(rest)) return 'user' + rest;
   if (s[0] === 'c' && /^\d+$/.test(rest)) return 'channel' + rest;
   if (s[0] === '!' && rest && rest.length <= 200) return rest;
@@ -114,8 +119,16 @@ const ALL_SLOTS = [
 ];
 const isSlotKey = (k: string) => /^[dnta][0-9a-f]{2}$/.test(k);
 
-const CODE: Record<ChoiceValue, string> = { keep: 'k', maybe: 'm', skip: 's' };
-const FROM_CODE: Record<string, ChoiceValue> = { k: 'keep', m: 'maybe', s: 'skip' };
+const CODE: Record<ChoiceValue, string> = { keep: 'K', maybe: 'M', skip: 'S' };
+const FROM_CODE: Record<string, ChoiceValue> = { k: 'keep', m: 'maybe', s: 'skip', K: 'keep', M: 'maybe', S: 'skip' };
+// Choice times are written in whole seconds after this moment (upper-case codes); lower-case codes are milliseconds.
+const EPOCH_S = 1_700_000_000;
+const choiceTime = (ms: number) => Math.max(0, Math.floor(ms / 1000) - EPOCH_S).toString(36);
+function readChoiceTime(val: string): number {
+  const n = parseInt(val.slice(1), 36);
+  if (!(n >= 0)) return 0;
+  return val[0] === val[0].toUpperCase() ? (n + EPOCH_S) * 1000 : n;
+}
 
 type Slot = Record<string, unknown>;
 
@@ -127,8 +140,8 @@ function buildSlot(state: State, key: string): Slot {
     ids.forEach(id => {
       if (slotOf('d', id) !== key) return;
       const c = state.choices[id], u = state.undone[id] || 0;
-      if (c && c.at >= u) out[shortId(id)] = CODE[c.v] + c.at.toString(36);
-      else if (u) out[shortId(id)] = 'x' + u.toString(36);
+      if (c && c.at >= u) out[shortId(id)] = CODE[c.v] + choiceTime(c.at);
+      else if (u) out[shortId(id)] = 'X' + choiceTime(u);
     });
   } else if (key[0] === 'n') {
     for (const [id, n] of Object.entries(state.notes)) {
@@ -157,12 +170,13 @@ function mergeSlot(state: State, key: string, slot: Slot) {
     const id = longId(sid);
     if (!id) continue;
     if (key[0] === 'd') {
-      if (typeof val !== 'string') continue;
-      const at = parseInt(val.slice(1), 36);
+      if (typeof val !== 'string' || !val) continue;
+      const at = readChoiceTime(val);
       if (!(at > 0)) continue;
       const c = state.choices[id], u = state.undone[id] || 0;
-      if (at <= Math.max(c?.at || 0, u)) continue;
-      if (val[0] === 'x') { delete state.choices[id]; state.undone[id] = at; }
+      // Times are compared in whole seconds: the same choice read back must not count as newer.
+      if (Math.floor(at / 1000) <= Math.floor(Math.max(c?.at || 0, u) / 1000)) continue;
+      if (val[0] === 'x' || val[0] === 'X') { delete state.choices[id]; state.undone[id] = at; }
       else if (FROM_CODE[val[0]]) { state.choices[id] = { v: FROM_CODE[val[0]], at }; delete state.undone[id]; }
     } else if (key[0] === 'n') {
       if (!Array.isArray(val)) continue;
