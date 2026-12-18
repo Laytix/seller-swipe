@@ -169,6 +169,13 @@ b { font-weight: 600; }
 /* Export */
 .export-row { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 4px 8px; font-size: 14px; color: var(--tgui--hint_color); }
 .export-row .linkish { font-weight: 600; }
+.export-links { display: flex; gap: 16px; }
+.add-body { display: flex; flex-direction: column; gap: 4px; }
+.add-body .hint { margin: 4px 4px; }
+.add-parsed { font-size: 13px; }
+.add-error { color: var(--tgui--destructive_text_color, #e53935); font-size: 14px; margin: 4px; }
+.added-row { display: flex; gap: 20px; justify-content: flex-end; font-size: 14px; }
+.linkish.danger { color: var(--tgui--destructive_text_color, #e53935); }
 .export-body p { margin: 0 0 10px; }
 .export-buttons { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; }
 .export-body textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }

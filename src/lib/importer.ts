@@ -1,4 +1,5 @@
 // Reads Telegram Desktop "Export chat history" JSON into the store.
+import { linkedMessages, matchAdded } from './added';
 import { addPhoto, photoKey } from './photos';
 import { getState, saveNow, update } from './store';
 import type { Group, Seller, State } from './types';
@@ -28,7 +29,13 @@ interface RawChat { id?: number | string; name?: string; type?: string; messages
 
 export type FindPhoto = ((relPath: string) => File | null) | null;
 
-export interface ImportStats { groups: string[]; newPosts: number; newSellers: number; errors: string[] }
+export interface ImportStats {
+  groups: string[]; newPosts: number; newSellers: number; errors: string[];
+  /** [added seller, exported seller] whose message you linked to was found. */
+  byMessage: [string, string][];
+  /** Sellers you added that this load found and merged: [added id, real id]. */
+  merged: [string, string][];
+}
 
 function flattenText(text: RawMessage['text']): string {
   if (typeof text === 'string') return text;
@@ -117,6 +124,7 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
 
   let minId = Infinity, maxId = -Infinity;
   const touched = new Set<Seller>();
+  const linked = linkedMessages(state, gid);
   // Sellers saved before usernames were collected (no `handles` yet): score every message once,
   // even ones already counted, so re-loading an old export fills in their usernames.
   const backfill = new Set<Seller>();
@@ -145,6 +153,8 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
     }
 
     const sid = String(m.from_id);
+    const addedHere = linked.get(mid);
+    if (addedHere) stats.byMessage.push([addedHere, sid]);
     // Exports show a deleted sender as "Deleted Account" (or with no name).
     const goneNow = !m.from || DELETED_NAME.test(m.from);
     let s = state.sellers[sid];
@@ -199,7 +209,7 @@ export async function importFiles(
   entries: { file: File; findPhoto: FindPhoto }[],
   onProgress: (msg: string) => void,
 ): Promise<ImportStats> {
-  const stats: ImportStats = { groups: [], newPosts: 0, newSellers: 0, errors: [] };
+  const stats: ImportStats = { groups: [], newPosts: 0, newSellers: 0, errors: [], byMessage: [], merged: [] };
   for (const { file, findPhoto } of entries) {
     onProgress(`Reading ${file.name}…`);
     try {
@@ -210,6 +220,8 @@ export async function importFiles(
       stats.errors.push(`${file.webkitRelativePath || file.name}: ${(e as Error).message}`);
     }
   }
+  // Sellers you added by hand who turn out to be in this export.
+  if (stats.groups.length) update(s => { stats.merged = matchAdded(s, stats.byMessage); });
   saveNow();
   return stats;
 }
@@ -230,6 +242,9 @@ export function summarize(stats: ImportStats): { headline: string; full: string 
     headline = `Loaded ${stats.groups.length === 1 ? stats.groups[0] : plural(stats.groups.length, 'group')}: ` +
       `${plural(stats.newPosts, 'new post')}, ${plural(stats.newSellers, 'new seller')}.`;
     parts.push(headline);
+  }
+  if (stats.merged.length) {
+    parts.push(`${plural(stats.merged.length, 'seller')} you added ${stats.merged.length === 1 ? 'was' : 'were'} in this export and now ${stats.merged.length === 1 ? 'has' : 'have'} their posts, with your choice, note and tags kept.`);
   }
   if (stats.errors.length) parts.push(`Couldn't read ${stats.errors.join('; ')}. Make sure the export format was JSON.`);
   return { headline, full: parts.join(' ') };

@@ -28,6 +28,8 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
    - **Save as CSV file:** browser only (the Mini App can't save files). Cells that start with = + - @, and phone numbers, get a leading apostrophe so spreadsheets keep them as text and never run them as formulas.
 8. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
+**Groups you can't export.** If **Export chat history** is missing, the group has *Restrict saving content* on. Use **Add seller** (Sellers tab, or Load → Groups you can't export): paste their @username or a link to one of their messages (long-press → Copy link), give a name and where you found them, and put them in Swipe, Keep or Maybe. Sellers you add come first in Swipe and skip the Posts / Active filters. They sync between devices, are included in backups and exports, and can be edited or removed from their card. If a later export includes them (the same username, as long as only one seller uses it, or the exact message you linked), they're merged into that seller, keeping your choice, note and tags.
+
 **Skip deletes posts.** When you skip a seller, their posts' text is deleted from the device (and isn't synced). The app keeps only what it needs to remember them as skipped: name, account ID, groups, post count, dates, contacts and a link to their newest post. Undo right after a Skip puts the posts back; after that they're gone, and newer exports don't add posts for skipped sellers. If you change a skipped seller to Keep or Maybe, loading an export of their group brings their posts back.
 
 Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
@@ -68,6 +70,7 @@ Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for try
   - `backup.ts`, `actions.ts` and `links.ts` cover backups, decisions and links back into Telegram.
   - `exportList.ts` turns a list into text, spreadsheet rows or CSV.
   - `forget.ts` deletes skipped sellers' posts.
+  - `added.ts` sellers added by hand: reading a username or message link, and merging them into exported sellers.
   - `deleted.ts` spots deleted accounts and matches them to live ones by shared contacts.
   - `telegram.ts` wraps the Mini App API.
 - `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).

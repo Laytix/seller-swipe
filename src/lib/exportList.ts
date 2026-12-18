@@ -23,10 +23,11 @@ interface Row {
   deleted: string;
   sameAs: string;
   latest: string;       // newest post text
+  added: boolean;       // added by hand (not a column)
 }
 
 function rowOf(state: State, s: Seller, sameAs: Map<string, string[]>): Row {
-  const handle = sellerHandle(state, s);
+  const handle = s.added ? s.handle ?? null : sellerHandle(state, s);
   const phones = s.contacts.filter(isPhone);
   const mentioned = s.contacts.filter(c => c.startsWith('@') && c.slice(1).toLowerCase() !== handle?.toLowerCase());
   const same = (sameAs.get(s.id) || []).map(id => state.sellers[id]).filter(Boolean)
@@ -40,11 +41,13 @@ function rowOf(state: State, s: Seller, sameAs: Map<string, string[]>): Row {
     username: handle ? '@' + handle : '',
     mentioned: mentioned.join(', '),
     link: handle ? `https://t.me/${handle}` : latestPostLink(state, s) ?? '',
-    groups: Object.keys(s.groups).map(id => state.groups[id]?.name).filter(Boolean).join(', '),
+    groups: s.added && s.where ? s.where
+      : Object.keys(s.groups).map(id => state.groups[id]?.name).filter(Boolean).join(', '),
     posts: s.total,
     first: s.first ? fmtDate(s.first, true) : '',
     last: s.last ? fmtDate(s.last, true) : '',
     deleted: isDeleted(s) ? 'yes' : '',
+    added: !!s.added,
     sameAs: same.join(', '),
     latest: (s.posts[0]?.x ?? '').replace(/\s+/g, ' ').trim().slice(0, 300),
   };
@@ -62,7 +65,7 @@ const COLUMNS: [keyof Row, string][] = [
  * formula when the file is opened, so such cells get a leading apostrophe, which spreadsheets read
  * as "this is text". Phone numbers get one too, so +234… and 080… aren't turned into numbers.
  */
-function cell(v: string | number, col: keyof Row): string {
+function cell(v: string | number | boolean, col: keyof Row): string {
   let t = String(v);
   if (t && (col === 'phones' || /^[=+\-@\t\r]/.test(t))) t = "'" + t;
   return t;
@@ -106,7 +109,8 @@ export function toText(state: State, sellers: Seller[], title: string): string {
     if (r.mentioned) out.push(`Also mentions: ${r.mentioned}`);
     if (r.link) out.push(r.link);
     if (r.sameAs) out.push(`Probably the same person as: ${r.sameAs}`);
-    out.push(`${r.groups}${r.groups ? ' · ' : ''}${plural(r.posts, 'post')}${r.last ? ' · last ' + r.last : ''}`);
+    out.push(r.added ? `Added by hand${r.groups ? ', found in ' + r.groups : ''}`
+      : `${r.groups}${r.groups ? ' · ' : ''}${plural(r.posts, 'post')}${r.last ? ' · last ' + r.last : ''}`);
     out.push('');
   });
   return out.join('\n').trimEnd() + '\n';

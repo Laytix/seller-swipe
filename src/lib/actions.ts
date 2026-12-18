@@ -1,5 +1,6 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
-import { pushChoice, pushNote, pushTags } from './cloud';
+import { addedId, groupOfLink, parseInput, putAdded, removeAddedFrom, sellerWithHandle } from './added';
+import { pushAdded, pushChoice, pushNote, pushTags } from './cloud';
 import { isDeleted, leftContacts } from './deleted';
 import { forgetPosts } from './forget';
 import { getQueueVersion, getState, update } from './store';
@@ -56,13 +57,17 @@ function buildQueue(state: State): { list: Seller[]; hidden: number; deletedHidd
   const since = days > 0 ? newestPost(state) - days * 86400 : 0;
   let hidden = 0, deletedHidden = 0;
   const list = Object.values(state.sellers).filter(s => {
-    if (state.choices[s.id] || !s.posts.length || (gf !== 'all' && s.groups[gf] == null)) return false;
+    if (state.choices[s.id] || (!s.posts.length && !s.added) || (gf !== 'all' && s.groups[gf] == null)) return false;
+    if (s.added) return true; // you added them on purpose: no Posts / Active / Accounts filters
     if (!accountsOk(state, s)) { if (accounts !== 'deleted') deletedHidden++; return false; }
     if (s.total < minPosts || s.last < since) { hidden++; return false; }
     return true;
   });
   if (state.prefs.sort === 'recent') list.sort((a, b) => b.last - a.last);
   else list.sort((a, b) => b.total - a.total || b.last - a.last);
+  // Sellers you added come first, newest added first.
+  const added = list.filter(s => s.added).sort((a, b) => (b.added || 0) - (a.added || 0));
+  if (added.length) { const rest = list.filter(s => !s.added); list.length = 0; list.push(...added, ...rest); }
   if (pinned) {
     const i = list.findIndex(s => s.id === pinned);
     if (i > 0) list.unshift(list.splice(i, 1)[0]);
@@ -137,4 +142,55 @@ export function allTags(state: State): { tag: string; n: number }[] {
     ts.t.forEach(t => n.set(t, (n.get(t) || 0) + 1));
   }
   return [...n].map(([tag, c]) => ({ tag, n: c })).sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag));
+}
+
+// ---- Sellers you add by hand ----
+
+export type AddResult = { ok: true; id: string } | { ok: false; error: string; existing?: string };
+
+/**
+ * Add (or update) a seller by their @username or a link to one of their messages.
+ * `put`: leave them to swipe, or file them straight under Keep or Maybe.
+ */
+export function addSeller(f: { input: string; name: string; where: string; put: 'todo' | ChoiceValue; editing?: string }): AddResult {
+  const p = parseInput(f.input);
+  if (!p) return { ok: false, error: 'Paste their @username, or a link to one of their messages (long-press the message → Copy link).' };
+  const state = getState();
+  const id = addedId(p);
+  if (p.handle) {
+    const real = sellerWithHandle(state, p.handle);
+    if (real) return { ok: false, error: `@${p.handle} is already in your list as ${real.name}.`, existing: real.id };
+  }
+  const name = f.name.trim().slice(0, 200) || (p.handle ? '@' + p.handle : '');
+  if (!name) return { ok: false, error: 'Add their name, so you can tell who they are.' };
+  const existing = state.sellers[id];
+  if (existing && !existing.added) return { ok: false, error: `Already in your list as ${existing.name}.`, existing: id };
+  if (existing && f.editing !== id) return { ok: false, error: `You've already added ${existing.name}.`, existing: id };
+  const g = groupOfLink(state, p);
+  const now = Date.now();
+  update(s => {
+    // Editing changed the username or link: the seller gets a new id, so move what you'd saved.
+    if (f.editing && f.editing !== id && s.sellers[f.editing]?.added) {
+      for (const k of ['choices', 'notes', 'tags'] as const) {
+        const v = s[k][f.editing];
+        if (v) { (s[k] as Record<string, unknown>)[id] = { ...v, at: now }; delete s[k][f.editing]; }
+      }
+      removeAddedFrom(s, f.editing, now);
+    }
+    putAdded(s, { id, name, handle: p.handle, link: p.link, where: f.where.trim().slice(0, 120) || g?.name, gid: g?.id, at: now });
+    if (f.put !== 'todo') { s.choices[id] = { v: f.put, at: now }; delete s.undone[id]; }
+  }, { immediate: true });
+  pushAdded(id);
+  if (f.editing && f.editing !== id) pushAdded(f.editing);
+  if (f.put !== 'todo' || f.editing) { pushChoice(id); pushNote(id); pushTags(id); }
+  return { ok: true, id };
+}
+
+/** Remove a seller you added (their choice, note and tags go with them). */
+export function removeAdded(id: string) {
+  update(s => {
+    removeAddedFrom(s, id, Date.now());
+    delete s.choices[id]; delete s.notes[id]; delete s.tags[id];
+  }, { immediate: true });
+  pushAdded(id);
 }

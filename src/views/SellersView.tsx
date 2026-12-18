@@ -30,9 +30,10 @@ interface Props {
   state: State;
   detail: string | null;
   setDetail: (id: string | null) => void;
+  openAdd: (editId?: string) => void;
 }
 
-export function SellersView({ state, detail, setDetail }: Props) {
+export function SellersView({ state, detail, setDetail, openAdd }: Props) {
   const toast = useToast();
   const [tab, setTab] = useState<ListTab>('keep');
   const [query, setQuery] = useState('');
@@ -140,19 +141,20 @@ export function SellersView({ state, detail, setDetail }: Props) {
         </Select>
       </div>
 
-      {rows.length > 0 && (
-        <div className="export-row">
-          <span>{plural(rows.length, 'seller')}{filterWords.length ? (rows.length === 1 ? ' matches' : ' match') : ''}</span>
-          <button className="linkish" onClick={() => { setExportOut(null); setExporting(true); }}>Export</button>
-        </div>
-      )}
+      <div className="export-row">
+        <span>{rows.length ? `${plural(rows.length, 'seller')}${filterWords.length ? (rows.length === 1 ? ' matches' : ' match') : ''}` : ''}</span>
+        <span className="export-links">
+          <button className="linkish" onClick={() => openAdd()}>+ Add seller</button>
+          {rows.length > 0 && <button className="linkish" onClick={() => { setExportOut(null); setExporting(true); }}>Export</button>}
+        </span>
+      </div>
 
       <List className="list-flush">
         <Section footer={rows.length > MAX_ROWS ? `Showing ${MAX_ROWS} of ${rows.length}. Search to narrow it down.` : undefined}>
           {rows.length === 0 && <Cell className="empty-cell">{q || tagFilter !== 'all' || groupFilter !== 'all' || acct !== 'all' ? 'No matches.' : 'Nobody here yet.'}</Cell>}
           {rows.slice(0, MAX_ROWS).map(s => {
             const groups = Object.keys(s.groups).length;
-            const meta = [isDeleted(s) ? 'Deleted account' : '', s.total ? plural(s.total, 'post') : '', groups ? plural(groups, 'group') : '', s.last ? 'last ' + fmtDate(s.last) : '']
+            const meta = [s.added ? 'Added by you' : '', isDeleted(s) ? 'Deleted account' : '', s.total ? plural(s.total, 'post') : '', groups ? plural(groups, 'group') : '', s.last ? 'last ' + fmtDate(s.last) : '']
               .filter(Boolean).join(' · ');
             const note = state.notes[s.id]?.t;
             const tags = tagsOf(s);
@@ -195,7 +197,8 @@ export function SellersView({ state, detail, setDetail }: Props) {
       <Modal className="seller-modal" open={!!open} onOpenChange={o => { if (!o) setDetail(null); }} header={<Modal.Header />}>
         {open && (
           <div className="modal-body">
-            <SellerCard state={state} seller={open} onOpenSeller={setDetail} onChoose={v => {
+            <SellerCard state={state} seller={open} onOpenSeller={setDetail}
+              onEdit={open.added ? () => { setDetail(null); openAdd(open.id); } : undefined} onChoose={v => {
               decide(open.id, v);
               setDetail(null);
               toast(`${open.name} → ${CHOICES[v]}`);

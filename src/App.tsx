@@ -4,6 +4,7 @@ import { queue } from './lib/actions';
 import { cloudSync, setCloudErrorHandler } from './lib/cloud';
 import { getState, setSaveErrorHandler, useAppState } from './lib/store';
 import { tg, tgAtLeast } from './lib/telegram';
+import { AddSellerModal } from './components/AddSeller';
 import { BackupIcon, LoadIcon, SellersIcon, SwipeIcon } from './components/Icons';
 import { ToastProvider, useToast } from './toast';
 import { BackupView } from './views/BackupView';
@@ -28,6 +29,9 @@ function Shell() {
   const toast = useToast();
   const [view, setView] = useState<View>(() => (Object.keys(getState().sellers).length ? 'swipe' : 'load'));
   const [detail, setDetail] = useState<string | null>(null);
+  // The Add seller form: null closed, '' adding, an id editing that added seller.
+  const [adding, setAdding] = useState<string | null>(null);
+  const openAdd = (editId = '') => setAdding(editId);
   const tabbar = useRef<HTMLDivElement>(null);
 
   const go = (v: View) => { setDetail(null); setView(v); window.scrollTo({ top: 0 }); };
@@ -83,11 +87,13 @@ function Shell() {
   return (
     <>
       <main className="main">
-        {view === 'swipe' && <SwipeView state={state} go={go} openSeller={openSeller} />}
-        {view === 'sellers' && <SellersView state={state} detail={detail} setDetail={setDetail} />}
-        {view === 'load' && <LoadView state={state} go={go} />}
+        {view === 'swipe' && <SwipeView state={state} go={go} openSeller={openSeller} openAdd={openAdd} />}
+        {view === 'sellers' && <SellersView state={state} detail={detail} setDetail={setDetail} openAdd={openAdd} />}
+        {view === 'load' && <LoadView state={state} go={go} openAdd={openAdd} />}
         {view === 'backup' && <BackupView go={go} />}
       </main>
+      <AddSellerModal state={state} open={adding !== null} editing={adding ? state.sellers[adding] : undefined}
+        onClose={() => setAdding(null)} onOpenSeller={openSeller} />
       <div ref={tabbar} className="tabbar-wrap">
         <Tabbar>
           {tabs.map(t => (

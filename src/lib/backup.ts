@@ -1,4 +1,5 @@
 // Backup text (copy / save as file) and restore. Restored data is untrusted: everything is coerced.
+import { ADDED_ID, putAdded } from './added';
 import { cloudPushAll, markListChanged, mergeRemote } from './cloud';
 import { forgetSkipped } from './forget';
 import { mergeRanges } from './importer';
@@ -12,7 +13,8 @@ export function makeBackup() {
   const sellers: Record<string, unknown> = {};
   for (const s of Object.values(state.sellers)) {
     sellers[s.id] = { name: s.name, groups: s.groups, total: s.total, first: s.first, last: s.last, contacts: s.contacts,
-      link: latestPostLink(state, s) || '', handle: sellerHandle(state, s) || '', ...(s.deleted ? { deleted: 1 } : {}) };
+      link: latestPostLink(state, s) || '', handle: (s.added ? s.handle : sellerHandle(state, s)) || '', ...(s.deleted ? { deleted: 1 } : {}),
+      ...(s.added ? { added: s.added, where: s.where || '' } : {}) };
   }
   return { app: 'seller-swipe', v: 1, at: Date.now(), groups: state.groups, sellers, choices: state.choices, notes: state.notes, tags: state.tags };
 }
@@ -55,6 +57,15 @@ export function restoreBackup(text: string): string {
       const link = safeLink(s.link);
       const handle = isUsername(str(s.handle, 40)) ? str(s.handle, 40) : undefined;
       const mine: Seller | undefined = state.sellers[id];
+      if (num(s.added) > 0) {
+        // A seller you added by hand: restore unless removed (or edited) more recently here.
+        const at = num(s.added);
+        if (!ADDED_ID.test(id) || (mine && !mine.added) || at <= Math.max(mine?.added || 0, state.removed[id] || 0)) continue;
+        if (!mine) added++;
+        putAdded(state, { id, at, name: str(s.name, 200) || 'Added seller', handle, link: link || undefined,
+          where: str(s.where, 120), gid: Object.keys(groups).find(g => /^\d+$/.test(g)) });
+        continue;
+      }
       if (!mine) {
         added++;
         state.sellers[id] = {

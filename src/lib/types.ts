@@ -34,6 +34,10 @@ export interface Seller {
   deleted?: 1;
   /** Their posts' text was deleted from this device because you skipped them. */
   forgot?: 1;
+  /** You added them by hand (Add seller), for a group that can't be exported: when you added or edited them. */
+  added?: number;
+  /** Added sellers: where you found them, as you typed it. */
+  where?: string;
 }
 
 export interface Group {
@@ -96,10 +100,12 @@ export interface State {
   /** Choices removed by Undo, with when: lets other devices learn the removal. */
   undone: Record<string, number>;
   tags: Record<string, TagSet>;
+  /** Added sellers you removed (or that were merged into an exported seller), with when: syncs the removal. */
+  removed: Record<string, number>;
   sync: SyncInfo;
 }
 
 export const emptyState = (): State => ({
   v: 1, groups: {}, sellers: {}, choices: {}, notes: {}, prefs: { sort: 'active', accounts: 'useful', group: 'all', minPosts: 1, days: 0 },
-  undone: {}, tags: {}, sync: {},
+  undone: {}, tags: {}, removed: {}, sync: {},
 });

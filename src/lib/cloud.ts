@@ -3,11 +3,13 @@
 //   d00–dff   choices, in 256 shared slots: { shortId: "<k|m|s|x><time in base 36>" }  (x = undone)
 //   n00–n1f   notes, in 32 shared slots:   { shortId: [text, time in base 36] }
 //   t00–t1f   tags, in 32 shared slots:    { shortId: ["tag,tag", time in base 36] }
+//   a00–a07   sellers you added by hand:   { shortId: [time, name, username, link, where, group id] } or [time] once removed
 //   pm        manifest of the seller list:  { id, n pieces, len, sum, counts }
 //   p0–p689   the seller list: gzip + base64 JSON, split into 4000-character pieces
 //   c_<id>    the first version's one-key-per-seller format: merged once, then deleted
 // The computer that loads exports sends the seller list (with the newest posts of sellers still to
 // decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
+import { ADDED_ID, matchAdded, putAdded, removeAddedFrom } from './added';
 import { isDeleted, leftContacts } from './deleted';
 import { forgetSkipped } from './forget';
 import { mergeRanges, TEXT_LIMIT } from './importer';
@@ -23,9 +25,10 @@ export const pileSupported = cloudEnabled && canCompress;
 const CHOICE_SLOTS = 256;
 const NOTE_SLOTS = 32;
 const TAG_SLOTS = 32;
+const ADDED_SLOTS = 8;
 const VALUE_MAX = 4096;
 const PIECE = 4000;
-const MAX_PIECES = 690;            // 1024 keys − 320 slots − manifest − spare
+const MAX_PIECES = 690;            // 1024 keys − 328 slots − manifest − spare
 const MAX_KEYS = 1024;
 // Dev builds only: localStorage 'test.capacity' shrinks the space, to test trimming. Removed from production builds.
 const CAPACITY = (import.meta.env.DEV && Number(localStorage.getItem('test.capacity'))) || PIECE * MAX_PIECES;
@@ -100,15 +103,16 @@ function longId(s: string): string | null {
   return null;
 }
 
-const SLOT_COUNT = { d: CHOICE_SLOTS, n: NOTE_SLOTS, t: TAG_SLOTS } as const;
-const slotOf = (prefix: 'd' | 'n' | 't', id: string) =>
+const SLOT_COUNT = { d: CHOICE_SLOTS, n: NOTE_SLOTS, t: TAG_SLOTS, a: ADDED_SLOTS } as const;
+const slotOf = (prefix: keyof typeof SLOT_COUNT, id: string) =>
   prefix + (hash32(id) % SLOT_COUNT[prefix]).toString(16).padStart(2, '0');
 const ALL_SLOTS = [
   ...Array.from({ length: CHOICE_SLOTS }, (_, i) => 'd' + i.toString(16).padStart(2, '0')),
   ...Array.from({ length: NOTE_SLOTS }, (_, i) => 'n' + i.toString(16).padStart(2, '0')),
   ...Array.from({ length: TAG_SLOTS }, (_, i) => 't' + i.toString(16).padStart(2, '0')),
+  ...Array.from({ length: ADDED_SLOTS }, (_, i) => 'a' + i.toString(16).padStart(2, '0')),
 ];
-const isSlotKey = (k: string) => /^[dnt][0-9a-f]{2}$/.test(k);
+const isSlotKey = (k: string) => /^[dnta][0-9a-f]{2}$/.test(k);
 
 const CODE: Record<ChoiceValue, string> = { keep: 'k', maybe: 'm', skip: 's' };
 const FROM_CODE: Record<string, ChoiceValue> = { k: 'keep', m: 'maybe', s: 'skip' };
@@ -130,9 +134,18 @@ function buildSlot(state: State, key: string): Slot {
     for (const [id, n] of Object.entries(state.notes)) {
       if (slotOf('n', id) === key) out[shortId(id)] = [n.t.slice(0, NOTE_SYNC_MAX), n.at.toString(36)];
     }
-  } else {
+  } else if (key[0] === 't') {
     for (const [id, ts] of Object.entries(state.tags)) {
       if (slotOf('t', id) === key) out[shortId(id)] = [ts.t.join(','), ts.at.toString(36)];
+    }
+  } else {
+    for (const s of Object.values(state.sellers)) {
+      if (!s.added || slotOf('a', s.id) !== key) continue;
+      const gid = Object.keys(s.groups)[0] || '';
+      out[shortId(s.id)] = [s.added.toString(36), s.name, s.handle || '', s.cloudLink || '', s.where || '', gid];
+    }
+    for (const [id, at] of Object.entries(state.removed)) {
+      if (slotOf('a', id) === key && !state.sellers[id]) out[shortId(id)] = [at.toString(36)];
     }
   }
   return out;
@@ -156,6 +169,19 @@ function mergeSlot(state: State, key: string, slot: Slot) {
       const at = parseInt(str(val[1], 20), 36);
       if (!(at > 0) || (state.notes[id]?.at || 0) >= at) continue;
       state.notes[id] = { t: str(val[0], NOTE_SYNC_MAX), at };
+    } else if (key[0] === 'a') {
+      if (!Array.isArray(val) || !ADDED_ID.test(id)) continue;
+      const at = parseInt(str(val[0], 20), 36);
+      const s = state.sellers[id];
+      if (!(at > 0) || at <= Math.max(s?.added || 0, state.removed[id] || 0)) continue;
+      if (s && !s.added) continue; // never replace a seller from an export
+      if (val.length === 1) { removeAddedFrom(state, id, at); state.removed[id] = at; continue; }
+      const handle = str(val[2], 40), link = safeLink(val[3]), gid = str(val[5], 40);
+      putAdded(state, {
+        id, at, name: str(val[1], 200) || (handle ? '@' + handle : 'Added seller'),
+        handle: isUsername(handle) ? handle : undefined, link: link || undefined,
+        where: str(val[4], 120), gid: /^\d+$/.test(gid) ? gid : undefined,
+      });
     } else {
       if (!Array.isArray(val)) continue;
       const at = parseInt(str(val[1], 20), 36);
@@ -225,6 +251,12 @@ function schedule(key: string) {
 export const pushChoice = (id: string) => schedule(slotOf('d', id));
 export const pushNote = (id: string) => schedule(slotOf('n', id));
 export const pushTags = (id: string) => schedule(slotOf('t', id));
+export const pushAdded = (id: string) => schedule(slotOf('a', id));
+
+/** After an export merged added sellers into loaded ones: send the removals and the moved choices, notes and tags. */
+export function pushMerged(pairs: [string, string][]) {
+  for (const [from, to] of pairs) { pushAdded(from); pushChoice(to); pushNote(to); pushTags(to); }
+}
 
 /** After a restore: send every choice and note. */
 export function cloudPushAll() {
@@ -233,6 +265,8 @@ export function cloudPushAll() {
   [...Object.keys(s.choices), ...Object.keys(s.undone)].forEach(pushChoice);
   Object.keys(s.notes).forEach(pushNote);
   Object.keys(s.tags).forEach(pushTags);
+  Object.values(s.sellers).forEach(x => { if (x.added) pushAdded(x.id); });
+  Object.keys(s.removed).forEach(pushAdded);
 }
 
 // ---------- backups and the first version's records ----------
@@ -281,7 +315,8 @@ function buildList(state: State, prio: Seller[], withPosts: number, postsEach: n
     return [id, x.name, x.type, x.username || '', x.first, x.last, x.posts, x.ranges];
   });
   const give = new Set(prio.slice(0, withPosts).map(s => s.id));
-  const s = Object.values(state.sellers).map(x => {
+  // Sellers you added by hand sync through their own slots, not this list.
+  const s = Object.values(state.sellers).filter(x => !x.added).map(x => {
     const groups: number[] = [];
     for (const [id, n] of Object.entries(x.groups)) { const i = gi.get(id); if (i != null) groups.push(i, n); }
     const posts = give.has(x.id)
@@ -473,13 +508,16 @@ async function receiveList(force = false): Promise<boolean> {
     return false;
   }
   const list = JSON.parse(await gunzipB64(b64));
+  let merged: [string, string][] = [];
   update(s => {
     const count = mergeList(s, list);
+    merged = matchAdded(s, []);
     forgetSkipped(s);
     s.sync.pileId = id;
     s.sync.receivedAt = Date.now();
     s.sync.received = count;
   }, { immediate: true });
+  pushMerged(merged);
   return true;
 }
 

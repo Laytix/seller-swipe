@@ -1,7 +1,7 @@
 import { Button, Cell, Input, List, Section } from '@telegram-apps/telegram-ui';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { queue } from '../lib/actions';
-import { cloudEnabled, cloudSync, getSyncStatus, markListChanged, pileSupported, sendList } from '../lib/cloud';
+import { cloudEnabled, cloudSync, getSyncStatus, markListChanged, pileSupported, pushMerged, sendList } from '../lib/cloud';
 import { entriesFromFolder, forgetGroup, importFiles, sellersInGroup, setGroupUsername, summarize } from '../lib/importer';
 import { getState } from '../lib/store';
 import { askConfirm } from '../lib/telegram';
@@ -86,7 +86,7 @@ function GroupUsername({ group }: { group: Group }) {
   );
 }
 
-export function LoadView({ state, go }: { state: State; go: (v: View) => void }) {
+export function LoadView({ state, go, openAdd }: { state: State; go: (v: View) => void; openAdd: (editId?: string) => void }) {
   const toast = useToast();
   const jsonInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -97,6 +97,7 @@ export function LoadView({ state, go }: { state: State; go: (v: View) => void })
     const { headline, full } = summarize(stats);
     setStatus(full);
     if (stats.groups.length) markListChanged(); // sends the new sellers to your other devices (Mini App)
+    pushMerged(stats.merged);
     // Stay here when a file failed, so the error message stays visible.
     if (stats.errors.length) toast("Some files couldn't be read. See the details on this page.", 4000);
     else if (stats.groups.length && queue(getState()).length) { toast(headline); go('swipe'); }
@@ -150,6 +151,15 @@ export function LoadView({ state, go }: { state: State; go: (v: View) => void })
               Files are read in your browser and aren't uploaded. Exports don't include profile pictures, so use <b>Open in Telegram</b> and
               tap the avatar. Pictures shown here disappear when you close the page; reload the folder to see them again.
             </p>
+          </div>
+        </Section>
+
+        <Section header="Groups you can't export">
+          <div className="pad">
+            <p className="hint">If <b>Export chat history</b> is missing, the group has <b>Restrict saving content</b> on. Add the sellers
+              you care about one by one, with their @username or a link to one of their messages.</p>
+            <Button mode="bezeled" onClick={() => openAdd()}>Add seller</Button>
+            {(() => { const n = Object.values(state.sellers).filter(x => x.added).length; return n ? <p className="hint">{plural(n, 'seller')} added by hand so far (Sellers tab).</p> : null; })()}
           </div>
         </Section>
 

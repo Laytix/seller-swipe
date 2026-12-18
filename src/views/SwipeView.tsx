@@ -12,7 +12,9 @@ import type { View } from '../App';
 
 const SWIPE_DISTANCE = 110;
 
-export function SwipeView({ state, go, openSeller }: { state: State; go: (v: View) => void; openSeller: (id: string) => void }) {
+export function SwipeView({ state, go, openSeller, openAdd }: {
+  state: State; go: (v: View) => void; openSeller: (id: string) => void; openAdd: (editId?: string) => void;
+}) {
   const toast = useToast();
   const list = queue(state);
   const current = list[0];
@@ -123,7 +125,8 @@ export function SwipeView({ state, go, openSeller }: { state: State; go: (v: Vie
           {hidden ? ` · ${hidden.toLocaleString('en')} hidden by filters` : ''}
           {goneHidden ? ` · ${plural(goneHidden, 'deleted account')} hidden` : ''}
         </p>
-        <SellerCard key={current.id} ref={cardRef} state={state} seller={current} onChoose={choose} onOpenSeller={openSeller} />
+        <SellerCard key={current.id} ref={cardRef} state={state} seller={current} onChoose={choose} onOpenSeller={openSeller}
+          onEdit={current.added ? () => openAdd(current.id) : undefined} />
       </>
     );
   } else if (hidden || (filtered && goneHidden)) {
@@ -136,7 +139,7 @@ export function SwipeView({ state, go, openSeller }: { state: State; go: (v: Vie
       />
     );
   } else {
-    const withPosts = Object.values(state.sellers).filter(s => s.posts.length).length;
+    const withPosts = Object.values(state.sellers).filter(s => s.posts.length || s.added).length;
     const saved = Object.keys(state.sellers).length;
     if (!withPosts) {
       body = (

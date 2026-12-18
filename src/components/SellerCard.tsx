@@ -4,9 +4,9 @@ import { forwardRef } from 'react';
 import { TEXT_LIMIT } from '../lib/importer';
 import { latestPostLink, postLink, profileTarget } from '../lib/links';
 import { photoKey, photoUrl } from '../lib/photos';
-import { addTag, allTags, removeTag, setNote } from '../lib/actions';
+import { addTag, allTags, removeAdded, removeTag, setNote } from '../lib/actions';
 import { deletedInfo, isDeleted } from '../lib/deleted';
-import { isDark, openLink } from '../lib/telegram';
+import { askConfirm, isDark, openLink } from '../lib/telegram';
 import { CHOICES, cleanTag, isPublicGroup, MAX_TAGS, type ChoiceValue, type Post, type Seller, type State } from '../lib/types';
 import { TelegramPost } from './TelegramPost';
 import { fmtDate, initials, isUsername, plural } from '../lib/util';
@@ -87,6 +87,8 @@ interface Props {
   onChoose: (v: ChoiceValue) => void;
   /** Open another seller's sheet (for "probably the same person" links). */
   onOpenSeller?: (id: string) => void;
+  /** Sellers you added by hand: open the edit form. */
+  onEdit?: () => void;
 }
 
 /** Deleted accounts: what's left of them. Any account: other accounts that share its phone number or @username. */
@@ -125,7 +127,7 @@ function AccountNotes({ state, seller, onOpenSeller }: { state: State; seller: S
   );
 }
 
-export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ state, seller: s, onChoose, onOpenSeller }, ref) {
+export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ state, seller: s, onChoose, onOpenSeller, onEdit }, ref) {
   const groups = Object.keys(s.groups).map(id => state.groups[id]).filter(Boolean);
   const note = state.notes[s.id]?.t ?? '';
   const choice = state.choices[s.id]?.v;
@@ -135,7 +137,7 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
   const embedPost = s.posts.find(p => state.groups[p.g]?.username);
   const embedGroup = embedPost ? state.groups[embedPost.g] : undefined;
   const publicWithoutName = !embedPost && groups.some(g => isPublicGroup(g) && !g.username);
-  const meta = [
+  const meta = s.added ? ['Added by you', s.where ? 'found in ' + s.where : ''].filter(Boolean).join(' · ') : [
     s.total ? plural(s.total, 'post') : '',
     groups.length ? plural(groups.length, 'group') : '',
     s.last ? 'last ' + fmtDate(s.last) : '',
@@ -173,10 +175,12 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
 
       <div className="open-row">
         {profile && <Button mode="filled" size="m" onClick={() => openLink(profile.url)}>{profile.label}</Button>}
-        {postUrl && <Button mode="bezeled" size="m" onClick={() => openLink(postUrl)}>Open latest post</Button>}
+        {postUrl && <Button mode="bezeled" size="m" onClick={() => openLink(postUrl)}>{s.added && !s.posts.length ? 'Open their message' : 'Open latest post'}</Button>}
       </div>
       <p className="open-hint">
-        {profile ? profile.hint
+        {s.added && profile ? 'Opens their profile in Telegram.'
+          : s.added && postUrl ? 'Opens the message you linked. Tap their avatar there to see the profile.'
+          : profile ? profile.hint
           : postUrl ? 'Opens their latest post in Telegram. Tap their avatar there to see the profile.'
           : 'Basic groups have no message links. Find them in the group to see the profile.'}
       </p>
@@ -194,6 +198,8 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
       <div className="posts">
         {s.posts.length
           ? s.posts.map(p => <PostView key={`${p.g}:${p.m}`} state={state} post={p} />)
+          : s.added
+            ? <p className="hint">You added them by hand, so there are no posts here. If an export of their group includes them later, their posts appear here and your choice, note and tags stay.</p>
           : s.forgot
             ? <p className="hint">Their posts were deleted from this device when you skipped them. Use Open latest post to see what they post now, or load a newer export of their group.</p>
             : <p className="hint">No posts on this device. Load the group export here to see them.</p>}
@@ -209,6 +215,13 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
       />
 
       <Tags state={state} seller={s} />
+
+      {s.added && (
+        <div className="added-row">
+          {onEdit && <button className="linkish" onClick={onEdit}>Edit</button>}
+          <button className="linkish danger" onClick={async () => { if (await askConfirm(`Remove ${s.name}? Their choice, note and tags go too.`)) removeAdded(s.id); }}>Remove</button>
+        </div>
+      )}
 
       <div className="choices">
         {(['skip', 'maybe', 'keep'] as const).map(v => (
