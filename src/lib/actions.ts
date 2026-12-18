@@ -1,11 +1,13 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
 import { pushChoice, pushNote, pushTags } from './cloud';
 import { isDeleted, leftContacts } from './deleted';
+import { forgetPosts } from './forget';
 import { getQueueVersion, getState, update } from './store';
 import { haptic } from './telegram';
-import { cleanTag, MAX_TAGS, type Choice, type ChoiceValue, type Seller, type State } from './types';
+import { cleanTag, MAX_TAGS, type Choice, type ChoiceValue, type Post, type Seller, type State } from './types';
 
-const undoStack: { id: string; prev: Choice | null }[] = [];
+// A Skip deletes the seller's posts; the undo entry keeps them in memory so Undo can put them back.
+const undoStack: { id: string; prev: Choice | null; posts?: Post[]; link?: string }[] = [];
 let pinned: string | null = null; // seller to show first after an undo
 
 export const canUndo = () => undoStack.length > 0;
@@ -71,10 +73,19 @@ function buildQueue(state: State): { list: Seller[]; hidden: number; deletedHidd
 export function decide(id: string, v: ChoiceValue) {
   const state = getState();
   if (!state.sellers[id]) return;
-  undoStack.push({ id, prev: state.choices[id] ? { ...state.choices[id] } : null });
+  const seller = state.sellers[id];
+  const forget = v === 'skip' && seller.posts.length > 0;
+  undoStack.push({
+    id, prev: state.choices[id] ? { ...state.choices[id] } : null,
+    ...(forget ? { posts: seller.posts, link: seller.cloudLink } : {}),
+  });
   if (undoStack.length > 50) undoStack.shift();
   if (pinned === id) pinned = null;
-  update(s => { s.choices[id] = { v, at: Date.now() }; delete s.undone[id]; }, { sellers: false });
+  update(s => {
+    s.choices[id] = { v, at: Date.now() };
+    delete s.undone[id];
+    if (forget) forgetPosts(s, s.sellers[id]);
+  }, { sellers: forget ? 'lazy' : false });
   pushChoice(id);
   haptic(v === 'keep' ? 'medium' : 'light');
 }
@@ -83,11 +94,18 @@ export function decide(id: string, v: ChoiceValue) {
 export function undo(): boolean {
   const u = undoStack.pop();
   if (!u) return false;
+  const restore = u.posts && u.prev?.v !== 'skip' ? u.posts : undefined;
   update(s => {
     // Re-stamp with the current time so other devices see this as the newest change.
     if (u.prev) s.choices[u.id] = { v: u.prev.v, at: Date.now() };
     else { delete s.choices[u.id]; s.undone[u.id] = Date.now(); }
-  }, { sellers: false });
+    const seller = s.sellers[u.id];
+    if (restore && seller && !seller.posts.length) {
+      seller.posts = restore;
+      seller.cloudLink = u.link;
+      delete seller.forgot;
+    }
+  }, { sellers: restore ? 'lazy' : false });
   pinned = u.prev ? null : u.id;
   pushChoice(u.id);
   haptic('light');

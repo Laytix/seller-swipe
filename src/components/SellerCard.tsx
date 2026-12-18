@@ -194,7 +194,9 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
       <div className="posts">
         {s.posts.length
           ? s.posts.map(p => <PostView key={`${p.g}:${p.m}`} state={state} post={p} />)
-          : <p className="hint">No posts on this device. Load the group export here to see them.</p>}
+          : s.forgot
+            ? <p className="hint">Their posts were deleted from this device when you skipped them. Use Open latest post to see what they post now, or load a newer export of their group.</p>
+            : <p className="hint">No posts on this device. Load the group export here to see them.</p>}
       </div>
 
       <Textarea

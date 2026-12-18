@@ -173,7 +173,9 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
     if (t >= (s.last || 0)) { s.last = t; if (m.from && !goneNow) s.name = m.from; }
     if (t && (!s.first || t < s.first)) s.first = t;
 
-    if (!s.posts.some(p => p.g === gid && p.m === mid)) {
+    // Skipped sellers don't keep posts (counts, dates and contacts are still updated).
+    if (state.choices[sid]?.v !== 'skip' && !s.posts.some(p => p.g === gid && p.m === mid)) {
+      delete s.forgot;
       s.posts.push({ g: gid, m: mid, t, x: text.slice(0, MAX_TEXT), media: hasMedia ? 1 : 0, ph: photoRel });
       if (s.posts.length > KEEP_POSTS * 3) trimPosts(s);
     }

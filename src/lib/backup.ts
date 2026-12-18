@@ -1,5 +1,6 @@
 // Backup text (copy / save as file) and restore. Restored data is untrusted: everything is coerced.
 import { cloudPushAll, markListChanged, mergeRemote } from './cloud';
+import { forgetSkipped } from './forget';
 import { mergeRanges } from './importer';
 import { latestPostLink, sellerHandle } from './links';
 import { getState, saveNow, update } from './store';
@@ -82,6 +83,7 @@ export function restoreBackup(text: string): string {
       mergeRemote(state, { id, v: c.v, ca: c.at, n: n.t, na: n.at });
     });
     merged = ids.size;
+    forgetSkipped(state);
   });
   saveNow();
   cloudPushAll();

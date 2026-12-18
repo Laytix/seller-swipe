@@ -28,6 +28,8 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
    - **Save as CSV file:** browser only (the Mini App can't save files). Cells that start with = + - @, and phone numbers, get a leading apostrophe so spreadsheets keep them as text and never run them as formulas.
 8. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
+**Skip deletes posts.** When you skip a seller, their posts' text is deleted from the device (and isn't synced). The app keeps only what it needs to remember them as skipped: name, account ID, groups, post count, dates, contacts and a link to their newest post. Undo right after a Skip puts the posts back; after that they're gone, and newer exports don't add posts for skipped sellers. If you change a skipped seller to Keep or Maybe, loading an export of their group brings their posts back.
+
 Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
 
 ### Limits
@@ -65,6 +67,7 @@ Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for try
   - `cloud.ts` handles Telegram sync (choice/note slots and the compressed seller list); `pack.ts` compresses; `idb.ts` and `store.ts` keep data in IndexedDB.
   - `backup.ts`, `actions.ts` and `links.ts` cover backups, decisions and links back into Telegram.
   - `exportList.ts` turns a list into text, spreadsheet rows or CSV.
+  - `forget.ts` deletes skipped sellers' posts.
   - `deleted.ts` spots deleted accounts and matches them to live ones by shared contacts.
   - `telegram.ts` wraps the Mini App API.
 - `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).

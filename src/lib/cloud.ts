@@ -9,6 +9,7 @@
 // The computer that loads exports sends the seller list (with the newest posts of sellers still to
 // decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
 import { isDeleted, leftContacts } from './deleted';
+import { forgetSkipped } from './forget';
 import { mergeRanges, TEXT_LIMIT } from './importer';
 import { canCompress, gunzipB64, gzipB64, hash32 } from './pack';
 import { getState, saveNow, touch, update } from './store';
@@ -198,7 +199,7 @@ async function flushSlots(): Promise<void> {
         const remote = await getMany(keys);
         const slots: Record<string, Slot> = {};
         for (const k of keys) slots[k] = await unpackSlot(remote[k]);
-        update(s => { for (const k of keys) mergeSlot(s, k, slots[k]); }, { sellers: false });
+        update(s => { for (const k of keys) mergeSlot(s, k, slots[k]); forgetSkipped(s); }, { sellers: 'lazy' });
         for (const k of keys) {
           const mine = buildSlot(getState(), k);
           if (sameSlot(mine, slots[k])) continue;
@@ -474,6 +475,7 @@ async function receiveList(force = false): Promise<boolean> {
   const list = JSON.parse(await gunzipB64(b64));
   update(s => {
     const count = mergeList(s, list);
+    forgetSkipped(s);
     s.sync.pileId = id;
     s.sync.receivedAt = Date.now();
     s.sync.received = count;
@@ -504,6 +506,7 @@ export async function cloudSync(opts: { force?: boolean } = {}): Promise<boolean
       const vals = await getMany(legacy);
       update(s => {
         for (const raw of Object.values(vals)) { try { mergeRemote(s, JSON.parse(raw)); } catch { /* skip */ } }
+        forgetSkipped(s);
       });
       saveNow();
       await removeMany(legacy);
@@ -520,7 +523,7 @@ export async function cloudSync(opts: { force?: boolean } = {}): Promise<boolean
     const vals = await getMany(present);
     const remote: Record<string, Slot> = {};
     for (const k of ALL_SLOTS) remote[k] = await unpackSlot(vals[k]);
-    update(s => { for (const k of present) mergeSlot(s, k, remote[k]); }, { sellers: false });
+    update(s => { for (const k of present) mergeSlot(s, k, remote[k]); forgetSkipped(s); }, { sellers: 'lazy' });
     const state = getState();
     for (const k of ALL_SLOTS) if (!sameSlot(buildSlot(state, k), remote[k])) dirty.add(k);
     await flushSlots();

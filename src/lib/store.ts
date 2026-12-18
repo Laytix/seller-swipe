@@ -2,6 +2,7 @@
 // re-renders, and saves shortly after. Saved in IndexedDB as two records, so a swipe only rewrites
 // the small "core" record (choices, notes, groups) and not every seller's posts.
 import { useSyncExternalStore } from 'react';
+import { forgetSkipped } from './forget';
 import { idbClear, idbGet, idbSet } from './idb';
 import { emptyState, type State } from './types';
 
@@ -15,6 +16,12 @@ let useLocalStorage = false; // fallback when IndexedDB isn't available
 const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let sellersDirty = false;
+// Seller changes that can wait (deleting a skipped seller's posts): written after a quiet spell, so
+// swiping doesn't rewrite tens of thousands of sellers on every Skip. If the app closes first, the
+// startup pass deletes those posts again.
+let sellersLazy = false;
+let lazyTimer: ReturnType<typeof setTimeout> | undefined;
+const LAZY_MS = 5000;
 let onSaveError: (() => void) | null = null;
 
 export const getState = () => state;
@@ -51,8 +58,18 @@ export async function initStore() {
     useLocalStorage = true;
     try { state = normalize(JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null')); } catch { state = emptyState(); }
   }
+  // Skipped sellers' posts are deleted; catches older data and Skips made just before the app closed.
+  if (forgetSkipped(state)) { sellersLazy = true; lazyTimer = setTimeout(flushLazy, LAZY_MS); }
   queueVersion++;
   notify();
+}
+
+function flushLazy() {
+  lazyTimer = undefined;
+  if (!sellersLazy) return;
+  sellersLazy = false;
+  sellersDirty = true;
+  saveNow();
 }
 
 function coreOf(s: State) {
@@ -75,6 +92,8 @@ export function saveNow() {
   clearTimeout(saveTimer);
   const withSellers = sellersDirty;
   sellersDirty = false;
+  if (withSellers) sellersLazy = false;
+  else if (sellersLazy && !lazyTimer) lazyTimer = setTimeout(flushLazy, LAZY_MS);
   if (useLocalStorage) {
     try { localStorage.setItem(LEGACY_KEY, JSON.stringify(state)); } catch { onSaveError?.(); }
     return;
@@ -84,12 +103,13 @@ export function saveNow() {
 
 /**
  * Change the state. Pass `{ sellers: false }` when only choices, notes, prefs or sync info change,
- * so the (large) seller records aren't rewritten.
+ * so the (large) seller records aren't rewritten, and `{ sellers: 'lazy' }` when seller changes can wait.
  */
-export function update(mutate: (s: State) => void, opts: { immediate?: boolean; sellers?: boolean; queue?: boolean } = {}) {
+export function update(mutate: (s: State) => void, opts: { immediate?: boolean; sellers?: boolean | 'lazy'; queue?: boolean } = {}) {
   mutate(state);
   if (opts.queue !== false) queueVersion++;
-  if (opts.sellers !== false) sellersDirty = true;
+  if (opts.sellers === 'lazy') { sellersLazy = true; clearTimeout(lazyTimer); lazyTimer = undefined; }
+  else if (opts.sellers !== false) sellersDirty = true;
   clearTimeout(saveTimer);
   if (opts.immediate) saveNow();
   else saveTimer = setTimeout(saveNow, 300);
@@ -103,7 +123,10 @@ export function resetState() {
   state = emptyState();
   queueVersion++;
   clearTimeout(saveTimer);
+  clearTimeout(lazyTimer);
+  lazyTimer = undefined;
   sellersDirty = false;
+  sellersLazy = false;
   localStorage.removeItem(LEGACY_KEY);
   idbClear().catch(() => { /* nothing to clear */ });
   notify();
@@ -119,4 +142,7 @@ export function useAppState(): State {
   return state;
 }
 
-window.addEventListener('pagehide', saveNow);
+// Leaving the page (or the Mini App going to the background): write everything now.
+const flushAll = () => { if (sellersLazy) { sellersLazy = false; sellersDirty = true; } saveNow(); };
+window.addEventListener('pagehide', flushAll);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(); });

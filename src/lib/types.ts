@@ -32,6 +32,8 @@ export interface Seller {
   fromPile?: 1;
   /** The account has been deleted (an export showed "Deleted Account"). Deletion is permanent. */
   deleted?: 1;
+  /** Their posts' text was deleted from this device because you skipped them. */
+  forgot?: 1;
 }
 
 export interface Group {
