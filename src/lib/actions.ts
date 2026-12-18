@@ -1,5 +1,5 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
-import { cloudPush } from './cloud';
+import { pushChoice, pushNote } from './cloud';
 import { getState, update } from './store';
 import { haptic } from './telegram';
 import type { Choice, ChoiceValue, Seller, State } from './types';
@@ -30,8 +30,8 @@ export function decide(id: string, v: ChoiceValue) {
   undoStack.push({ id, prev: state.choices[id] ? { ...state.choices[id] } : null });
   if (undoStack.length > 50) undoStack.shift();
   if (pinned === id) pinned = null;
-  update(s => { s.choices[id] = { v, at: Date.now() }; });
-  cloudPush(id);
+  update(s => { s.choices[id] = { v, at: Date.now() }; delete s.undone[id]; }, { sellers: false });
+  pushChoice(id);
   haptic(v === 'keep' ? 'medium' : 'light');
 }
 
@@ -40,18 +40,19 @@ export function undo(): boolean {
   const u = undoStack.pop();
   if (!u) return false;
   update(s => {
-    if (u.prev) s.choices[u.id] = u.prev;
-    else delete s.choices[u.id];
-  });
+    // Re-stamp with the current time so other devices see this as the newest change.
+    if (u.prev) s.choices[u.id] = { v: u.prev.v, at: Date.now() };
+    else { delete s.choices[u.id]; s.undone[u.id] = Date.now(); }
+  }, { sellers: false });
   pinned = u.prev ? null : u.id;
-  cloudPush(u.id);
+  pushChoice(u.id);
   haptic('light');
   return true;
 }
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 export function setNote(id: string, text: string) {
-  update(s => { s.notes[id] = { t: text, at: Date.now() }; });
+  update(s => { s.notes[id] = { t: text, at: Date.now() }; }, { sellers: false });
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => cloudPush(id), 400);
+  noteTimer = setTimeout(() => pushNote(id), 400);
 }

@@ -1,4 +1,4 @@
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, word: string) => `${n.toLocaleString('en')} ${word}${n === 1 ? '' : 's'}`;
 
 export function fmtDate(t: number, withYear = false): string {
   if (!t) return '?';

@@ -30,7 +30,7 @@ function PostView({ state, post }: { state: State; post: Post }) {
         {link && <button className="linkish" onClick={() => openLink(link)}>View post</button>}
       </div>
       {url ? <img src={url} alt="" loading="lazy" />
-        : post.media ? <div className="media-note">{post.ph ? 'Photo not shown here. Load the export folder to see it.' : 'Media not shown here.'}</div>
+        : post.media ? <div className="media-note">{post.ph ? 'Photo not shown here. Load the export folder to see it.' : 'Had a photo or file, which isn’t in your export. Tap View post to see it.'}</div>
         : null}
       {post.x && <div className="post-text">{post.x}{post.x.length >= TEXT_LIMIT ? '…' : ''}</div>}
     </div>

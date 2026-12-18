@@ -1,138 +1,505 @@
-// Syncs choices + notes through Telegram CloudStorage (Mini App only).
-// One key per seller: "c_<sellerId>" -> {id, v, ca, n, na, nm, l}. Limits: 1024 keys, 4096 chars a value.
-import { latestPostLink, sellerHandle } from './links';
-import { getState, update } from './store';
+// Telegram sync (Mini App only), through CloudStorage: 1024 keys of up to 4096 characters per user.
+// Layout:
+//   d00–d7f   choices, in 128 shared slots: { shortId: "<k|m|s|x><time in base 36>" }  (x = undone)
+//   n00–n1f   notes, in 32 shared slots:   { shortId: [text, time in base 36] }
+//   pm        manifest of the seller list:  { id, n pieces, len, sum, counts }
+//   p0–p849   the seller list: gzip + base64 JSON, split into 4000-character pieces
+//   c_<id>    the first version's one-key-per-seller format: merged once, then deleted
+// The computer that loads exports sends the seller list (with the newest posts of sellers still to
+// decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
+import { mergeRanges, TEXT_LIMIT } from './importer';
+import { canCompress, gunzipB64, gzipB64, hash32 } from './pack';
+import { getState, saveNow, touch, update } from './store';
 import { CLOUD } from './telegram';
-import { isChoice, type State } from './types';
-import { isUsername, num, safeLink, str } from './util';
+import { isChoice, type ChoiceValue, type Group, type Post, type Seller, type State } from './types';
+import { isUsername, num, obj, safeLink, str } from './util';
 
 export const cloudEnabled = !!CLOUD;
+export const pileSupported = cloudEnabled && canCompress;
 
-const cloudKey = (id: string) => 'c_' + id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
-const dirty = new Set<string>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-let onError: (() => void) | null = null;
-let warned = false;
+const CHOICE_SLOTS = 128;
+const NOTE_SLOTS = 32;
+const VALUE_MAX = 4096;
+const PIECE = 4000;
+const MAX_PIECES = 850;            // 1024 keys − 160 slots − manifest − spare
+// Dev builds only: localStorage 'test.capacity' shrinks the space, to test trimming. Removed from production builds.
+const CAPACITY = (import.meta.env.DEV && Number(localStorage.getItem('test.capacity'))) || PIECE * MAX_PIECES;
+const NOTE_SYNC_MAX = 500;
+const BATCH = 50;                  // keys per getItems/removeItems call
 
-export function setCloudErrorHandler(fn: () => void) { onError = fn; }
+// ---------- status, for the UI ----------
 
-function cloudValue(id: string): string | null {
-  const state = getState();
-  const c = state.choices[id], n = state.notes[id], s = state.sellers[id];
-  if (!c && !(n && n.t)) return null;
-  const rec = {
-    id, v: c ? c.v : '', ca: c ? c.at : 0,
-    n: n ? n.t : '', na: n ? n.at : 0,
-    nm: s ? s.name.slice(0, 100) : '',
-    l: s ? latestPostLink(state, s) || '' : '',
-    h: s ? sellerHandle(state, s) || '' : '',
-  };
-  let out = JSON.stringify(rec);
-  while (out.length > 4000 && rec.n) {
-    rec.n = rec.n.slice(0, Math.floor(rec.n.length * 0.8));
-    out = JSON.stringify(rec);
+export interface SyncStatus {
+  phase: 'idle' | 'checking' | 'preparing' | 'sending' | 'receiving' | 'error';
+  done?: number;
+  total?: number;
+  message?: string;
+}
+let status: SyncStatus = { phase: 'idle' };
+export const getSyncStatus = () => status;
+function setStatus(s: SyncStatus) { status = s; touch(); }
+
+let onError: ((msg: string) => void) | null = null;
+export function setCloudErrorHandler(fn: (msg: string) => void) { onError = fn; }
+
+// ---------- CloudStorage as promises ----------
+
+function call<T>(fn: (cb: (err: string | null, res?: T) => unknown) => void): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    try { fn((err, res) => (err ? reject(new Error(String(err))) : resolve(res))); } catch (e) { reject(e); }
+  });
+}
+const cloud = () => { if (!CLOUD) throw new Error('Telegram sync is not available here'); return CLOUD; };
+const getKeys = async () => (await call<string[]>(cb => cloud().getKeys(cb))) || [];
+const setItem = (k: string, v: string) => call<boolean>(cb => cloud().setItem(k, v, cb));
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+async function retry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e) { if (i >= tries - 1) throw e; await sleep(600 * 2 ** i); }
+  }
+}
+
+async function getMany(keys: string[], progress?: (n: number) => void): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < keys.length; i += BATCH) {
+    const part = keys.slice(i, i + BATCH);
+    Object.assign(out, (await retry(() => call<Record<string, string>>(cb => cloud().getItems(part, cb)))) || {});
+    progress?.(Math.min(keys.length, i + BATCH));
   }
   return out;
 }
 
-function flush() {
-  if (!CLOUD) return;
-  for (const id of dirty) {
-    const val = cloudValue(id);
-    if (val == null) CLOUD.removeItem(cloudKey(id));
-    else CLOUD.setItem(cloudKey(id), val, err => {
-      if (err && !warned) { warned = true; onError?.(); }
-    });
+async function removeMany(keys: string[]) {
+  for (let i = 0; i < keys.length; i += BATCH) {
+    const part = keys.slice(i, i + BATCH);
+    await retry(() => call<boolean>(cb => cloud().removeItems(part, cb)));
   }
-  dirty.clear();
 }
 
-export function cloudPush(id: string) {
+async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  const worker = async () => { while (next < items.length) await fn(items[next++]); };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+}
+
+// ---------- choice and note slots ----------
+
+const shortId = (id: string) =>
+  /^user\d+$/.test(id) ? 'u' + id.slice(4) : /^channel\d+$/.test(id) ? 'c' + id.slice(7) : '!' + id;
+function longId(s: string): string | null {
+  const rest = s.slice(1);
+  if (s[0] === 'u' && /^\d+$/.test(rest)) return 'user' + rest;
+  if (s[0] === 'c' && /^\d+$/.test(rest)) return 'channel' + rest;
+  if (s[0] === '!' && rest && rest.length <= 200) return rest;
+  return null;
+}
+
+const slotOf = (prefix: 'd' | 'n', id: string) =>
+  prefix + (hash32(id) % (prefix === 'd' ? CHOICE_SLOTS : NOTE_SLOTS)).toString(16).padStart(2, '0');
+const ALL_SLOTS = [
+  ...Array.from({ length: CHOICE_SLOTS }, (_, i) => 'd' + i.toString(16).padStart(2, '0')),
+  ...Array.from({ length: NOTE_SLOTS }, (_, i) => 'n' + i.toString(16).padStart(2, '0')),
+];
+const isSlotKey = (k: string) => /^[dn][0-9a-f]{2}$/.test(k);
+
+const CODE: Record<ChoiceValue, string> = { keep: 'k', maybe: 'm', skip: 's' };
+const FROM_CODE: Record<string, ChoiceValue> = { k: 'keep', m: 'maybe', s: 'skip' };
+
+type Slot = Record<string, unknown>;
+
+/** What this device would write into a slot. */
+function buildSlot(state: State, key: string): Slot {
+  const out: Slot = {};
+  if (key[0] === 'd') {
+    const ids = new Set([...Object.keys(state.choices), ...Object.keys(state.undone)]);
+    ids.forEach(id => {
+      if (slotOf('d', id) !== key) return;
+      const c = state.choices[id], u = state.undone[id] || 0;
+      if (c && c.at >= u) out[shortId(id)] = CODE[c.v] + c.at.toString(36);
+      else if (u) out[shortId(id)] = 'x' + u.toString(36);
+    });
+  } else {
+    for (const [id, n] of Object.entries(state.notes)) {
+      if (slotOf('n', id) === key) out[shortId(id)] = [n.t.slice(0, NOTE_SYNC_MAX), n.at.toString(36)];
+    }
+  }
+  return out;
+}
+
+/** Merge a slot from Telegram into the state. Newest wins, entry by entry. */
+function mergeSlot(state: State, key: string, slot: Slot) {
+  for (const [sid, val] of Object.entries(slot)) {
+    const id = longId(sid);
+    if (!id) continue;
+    if (key[0] === 'd') {
+      if (typeof val !== 'string') continue;
+      const at = parseInt(val.slice(1), 36);
+      if (!(at > 0)) continue;
+      const c = state.choices[id], u = state.undone[id] || 0;
+      if (at <= Math.max(c?.at || 0, u)) continue;
+      if (val[0] === 'x') { delete state.choices[id]; state.undone[id] = at; }
+      else if (FROM_CODE[val[0]]) { state.choices[id] = { v: FROM_CODE[val[0]], at }; delete state.undone[id]; }
+    } else {
+      if (!Array.isArray(val)) continue;
+      const at = parseInt(str(val[1], 20), 36);
+      if (!(at > 0) || (state.notes[id]?.at || 0) >= at) continue;
+      state.notes[id] = { t: str(val[0], NOTE_SYNC_MAX), at };
+    }
+  }
+}
+
+async function packSlot(slot: Slot): Promise<string | null> {
+  const json = JSON.stringify(slot);
+  if (json.length <= VALUE_MAX) return json;
+  if (!canCompress) return null;
+  const z = 'z' + await gzipB64(json);
+  return z.length <= VALUE_MAX ? z : null;
+}
+
+async function unpackSlot(raw: string | undefined): Promise<Slot> {
+  if (!raw) return {};
+  try { return obj(JSON.parse(raw[0] === 'z' ? await gunzipB64(raw.slice(1)) : raw)); } catch { return {}; }
+}
+
+const sameSlot = (a: Slot, b: Slot) => {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+};
+
+const dirty = new Set<string>();
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+let flushing: Promise<void> | null = null;
+
+/** Read each changed slot, merge, write it back: a choice made meanwhile on another device isn't lost. */
+async function flushSlots(): Promise<void> {
+  if (flushing) { await flushing; if (!dirty.size) return; }
+  flushing = (async () => {
+    try {
+      while (dirty.size) {
+        const keys = [...dirty];
+        dirty.clear();
+        const remote = await getMany(keys);
+        const slots: Record<string, Slot> = {};
+        for (const k of keys) slots[k] = await unpackSlot(remote[k]);
+        update(s => { for (const k of keys) mergeSlot(s, k, slots[k]); }, { sellers: false });
+        for (const k of keys) {
+          const mine = buildSlot(getState(), k);
+          if (sameSlot(mine, slots[k])) continue;
+          const val = await packSlot(mine);
+          if (val == null) { onError?.('Some notes are too long to sync. They are still saved on this device.'); continue; }
+          await retry(() => setItem(k, val));
+        }
+      }
+    } catch {
+      onError?.('Telegram sync is unavailable right now. Your choices are saved on this device and will sync later.');
+    }
+  })();
+  try { await flushing; } finally { flushing = null; }
+}
+
+function schedule(key: string) {
   if (!CLOUD) return;
-  dirty.add(id);
-  clearTimeout(timer);
-  timer = setTimeout(flush, 800);
+  dirty.add(key);
+  clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => { void flushSlots(); }, 800);
 }
 
+export const pushChoice = (id: string) => schedule(slotOf('d', id));
+export const pushNote = (id: string) => schedule(slotOf('n', id));
+
+/** After a restore: send every choice and note. */
 export function cloudPushAll() {
+  if (!CLOUD) return;
   const s = getState();
-  new Set([...Object.keys(s.choices), ...Object.keys(s.notes)]).forEach(cloudPush);
+  [...Object.keys(s.choices), ...Object.keys(s.undone)].forEach(pushChoice);
+  Object.keys(s.notes).forEach(pushNote);
 }
+
+// ---------- backups and the first version's records ----------
 
 export interface RemoteRecord { id?: unknown; v?: unknown; ca?: unknown; n?: unknown; na?: unknown; nm?: unknown; l?: unknown; h?: unknown }
 
-/**
- * Merge a choice/note record from another device or a backup. Newest wins.
- * Returns true when this device's copy is newer (so it should be pushed back).
- */
-export function mergeRemote(state: State, r: RemoteRecord): boolean {
-  if (!r || typeof r.id !== 'string' || !r.id) return false;
+/** Merge one choice/note record (from a backup or the old sync format). Newest wins. */
+export function mergeRemote(state: State, r: RemoteRecord) {
+  if (!r || typeof r.id !== 'string' || !r.id) return;
   const id = r.id.slice(0, 200);
-  const ca = num(r.ca), na = num(r.na), link = safeLink(r.l);
-  let localNewer = false;
+  const ca = num(r.ca), na = num(r.na);
   const c = state.choices[id];
-  if (isChoice(r.v) && (!c || c.at < ca)) state.choices[id] = { v: r.v, at: ca };
-  else if (c && c.at > ca) localNewer = true;
+  if (isChoice(r.v) && ca > Math.max(c?.at || 0, state.undone[id] || 0)) { state.choices[id] = { v: r.v, at: ca }; delete state.undone[id]; }
   const n = state.notes[id];
   if (na && (!n || n.at < na)) state.notes[id] = { t: str(r.n), at: na };
-  else if (n && n.at > na) localNewer = true;
+  const link = safeLink(r.l);
   const handle = typeof r.h === 'string' && isUsername(r.h) ? r.h : undefined;
   const s = state.sellers[id];
-  if (!s) {
+  if (!s && (r.nm || link)) {
     state.sellers[id] = { id, name: str(r.nm, 200) || 'Unknown seller', groups: {}, posts: [], total: 0, first: 0, last: 0, contacts: [], cloudLink: link, handle };
-  } else {
+  } else if (s) {
     if (link && !s.cloudLink) s.cloudLink = link;
     if (handle && !s.handle) s.handle = handle;
   }
-  return localNewer;
 }
 
-/** On start: pull what other devices saved, then push anything only this device has. */
-export function cloudPull(onDone: () => void) {
-  if (!CLOUD) return;
-  const cloud = CLOUD;
-  cloud.getKeys((err, keys) => {
-    if (err || !Array.isArray(keys)) return;
-    const ours = keys.filter(k => k.startsWith('c_'));
-    const remoteIds = new Set<string>();
-    const toPush = new Set<string>();
-    const chunks: string[][] = [];
-    for (let i = 0; i < ours.length; i += 100) chunks.push(ours.slice(i, i + 100));
-    const finish = () => {
-      update(state => {
-        new Set([...Object.keys(state.choices), ...Object.keys(state.notes)]).forEach(id => {
-          if (!remoteIds.has(id)) toPush.add(id);
-        });
-      });
-      toPush.forEach(cloudPush);
-      onDone();
+// ---------- the seller list ----------
+
+interface Manifest { v: 1; id: string; at: number; n: number; len: number; sum: number; sellers: number; withPosts: number; toDecide: number; postsEach: number }
+
+const ownGroups = (state: State) => Object.values(state.groups).some(g => !g.fromPile);
+
+/** Sellers whose posts matter on other devices, most active first (the Swipe order). */
+function postPriority(state: State): Seller[] {
+  return Object.values(state.sellers)
+    .filter(s => s.posts.length && (!state.choices[s.id] || state.choices[s.id].v === 'maybe'))
+    .sort((a, b) => b.total - a.total || b.last - a.last);
+}
+
+function buildList(state: State, prio: Seller[], withPosts: number, postsEach: number, textLen: number): string {
+  const gids = Object.keys(state.groups);
+  const gi = new Map(gids.map((g, i) => [g, i]));
+  const g = gids.map(id => {
+    const x = state.groups[id];
+    return [id, x.name, x.type, x.username || '', x.first, x.last, x.posts, x.ranges];
+  });
+  const give = new Set(prio.slice(0, withPosts).map(s => s.id));
+  const s = Object.values(state.sellers).map(x => {
+    const groups: number[] = [];
+    for (const [id, n] of Object.entries(x.groups)) { const i = gi.get(id); if (i != null) groups.push(i, n); }
+    const posts = give.has(x.id)
+      ? x.posts.filter(p => gi.has(p.g)).slice(0, postsEach).map(p => [gi.get(p.g), p.m, p.t, p.x.slice(0, textLen), p.media])
+      : [];
+    return [x.id, x.name, x.total, x.first, x.last, groups, x.contacts, x.handle || '', posts];
+  });
+  return JSON.stringify({ v: 1, g, s });
+}
+
+// Richest first; the first that fits is used. Past the last, fewer sellers get posts.
+const LEVELS: [number, number][] = [[3, 400], [2, 300], [1, 300], [1, 160]];
+
+async function fitList(state: State) {
+  const prio = postPriority(state);
+  for (const [postsEach, len] of LEVELS) {
+    const b64 = await gzipB64(buildList(state, prio, prio.length, postsEach, len));
+    if (b64.length <= CAPACITY) return { b64, withPosts: prio.length, toDecide: prio.length, postsEach };
+  }
+  const [postsEach, len] = LEVELS[LEVELS.length - 1];
+  let lo = 0, hi = prio.length - 1;
+  let best = { b64: await gzipB64(buildList(state, prio, 0, postsEach, len)), withPosts: 0 };
+  if (best.b64.length > CAPACITY) throw new Error('Too many sellers to sync, even without posts.');
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const b64 = await gzipB64(buildList(state, prio, mid, postsEach, len));
+    if (b64.length <= CAPACITY) { best = { b64, withPosts: mid }; lo = mid + 1; } else hi = mid - 1;
+  }
+  return { ...best, toDecide: prio.length, postsEach };
+}
+
+/**
+ * The last list was trimmed to fit, and enough of those sellers have been decided since (on any
+ * device) that a new list would carry more posts.
+ */
+function roomFreed(state: State): boolean {
+  const sent = state.sync.sent;
+  if (!sent || (sent.withPosts >= sent.toDecide && sent.postsEach >= LEVELS[0][0])) return false;
+  const decided = sent.toDecide - postPriority(state).length;
+  return decided >= Math.max(100, sent.withPosts * 0.05);
+}
+
+let sending = false;
+let listVersion = 0;
+let sendTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Call when this device's own sellers or groups change (load, forget, username, restore). */
+export function markListChanged() {
+  listVersion++;
+  update(s => { s.sync.pileDirty = true; }, { sellers: false });
+  if (!pileSupported || !ownGroups(getState())) return;
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => { void sendList(); }, 2000);
+}
+
+/** Send this device's seller list to Telegram so other devices can swipe it. */
+export async function sendList(): Promise<void> {
+  if (!pileSupported || sending) return;
+  sending = true;
+  const startedAt = listVersion;
+  try {
+    setStatus({ phase: 'preparing' });
+    await sleep(30); // let the status paint before the compression work
+    const state = getState();
+    const fit = await fitList(state);
+    const pieces: string[] = [];
+    for (let i = 0; i < fit.b64.length; i += PIECE) pieces.push(fit.b64.slice(i, i + PIECE));
+    let done = 0;
+    setStatus({ phase: 'sending', done, total: pieces.length });
+    await pool(pieces.map((p, i) => [i, p] as const), 4, async ([i, p]) => {
+      await retry(() => setItem('p' + i, p));
+      setStatus({ phase: 'sending', done: ++done, total: pieces.length });
+    });
+    const stale = (await getKeys()).filter(k => /^p\d+$/.test(k) && Number(k.slice(1)) >= pieces.length);
+    await removeMany(stale);
+    const manifest: Manifest = {
+      v: 1, id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36), at: Date.now(),
+      n: pieces.length, len: fit.b64.length, sum: hash32(fit.b64),
+      sellers: Object.keys(state.sellers).length, withPosts: fit.withPosts, toDecide: fit.toDecide, postsEach: fit.postsEach,
     };
-    if (!chunks.length) return finish();
-    let pending = chunks.length;
-    chunks.forEach(chunk => cloud.getItems(chunk, (e, values) => {
-      if (!e && values) {
-        update(state => {
-          for (const raw of Object.values(values)) {
-            try {
-              const r = JSON.parse(raw) as RemoteRecord;
-              if (!r || typeof r.id !== 'string') continue;
-              remoteIds.add(r.id);
-              if (mergeRemote(state, r)) toPush.add(r.id);
-            } catch { /* skip bad value */ }
-          }
-        });
-      }
-      if (--pending === 0) finish();
-    }));
-  });
+    await retry(() => setItem('pm', JSON.stringify(manifest)));
+    update(s => {
+      s.sync.pileId = manifest.id;
+      s.sync.sentAt = manifest.at;
+      s.sync.sent = { sellers: manifest.sellers, withPosts: manifest.withPosts, toDecide: manifest.toDecide, postsEach: manifest.postsEach };
+      if (listVersion === startedAt) s.sync.pileDirty = false;
+    }, { sellers: false, immediate: true });
+    setStatus({ phase: 'idle' });
+  } catch (e) {
+    setStatus({ phase: 'error', message: `Couldn't send to Telegram: ${(e as Error).message}. Try Send now again.` });
+  } finally {
+    sending = false;
+  }
+  if (getState().sync.pileDirty && listVersion !== startedAt) markListChanged();
 }
 
-export function cloudEraseAll() {
+function cleanRanges(v: unknown): [number, number][] {
+  return (Array.isArray(v) ? v : [])
+    .filter((r): r is [number, number] => Array.isArray(r) && r.length === 2 && Number.isFinite(r[0]) && Number.isFinite(r[1]))
+    .map(r => [r[0], r[1]]);
+}
+
+/** Merge a received seller list. Synced sellers are replaced; this device's own exports are only topped up. */
+function mergeList(state: State, raw: unknown): number {
+  const r = obj(raw);
+  const gRows = Array.isArray(r.g) ? r.g : [];
+  const sRows = Array.isArray(r.s) ? r.s : [];
+  const gidAt: string[] = [];
+  const seenG = new Set<string>(), seenS = new Set<string>();
+
+  for (const row of gRows) {
+    const [id, name, type, username, first, last, posts, ranges] = Array.isArray(row) ? row : [];
+    const gid = str(id, 40);
+    gidAt.push(/^-?\d+$/.test(gid) ? gid : '');
+    if (!gidAt[gidAt.length - 1]) continue;
+    seenG.add(gid);
+    const u = str(username, 40);
+    const clean: Group = {
+      id: gid, name: str(name, 300) || 'Unnamed group', type: str(type, 40), ranges: mergeRanges(cleanRanges(ranges)),
+      first: num(first), last: num(last), posts: num(posts), username: isUsername(u) ? u : undefined, fromPile: 1,
+    };
+    const mine = state.groups[gid];
+    if (!mine || mine.fromPile) state.groups[gid] = clean;
+    else if (!mine.username && clean.username) mine.username = clean.username;
+  }
+
+  for (const row of sRows) {
+    const [id, name, total, first, last, groups, contacts, handle, posts] = Array.isArray(row) ? row : [];
+    const sid = str(id, 200);
+    if (!/^[A-Za-z]+\d+$/.test(sid)) continue;
+    seenS.add(sid);
+    const counts: Record<string, number> = {};
+    const g = Array.isArray(groups) ? groups : [];
+    for (let i = 0; i + 1 < g.length; i += 2) { const gid = gidAt[num(g[i])]; if (gid) counts[gid] = num(g[i + 1]); }
+    const ps: Post[] = (Array.isArray(posts) ? posts : []).flatMap(p => {
+      if (!Array.isArray(p)) return [];
+      const gid = gidAt[num(p[0])];
+      return gid ? [{ g: gid, m: num(p[1]), t: num(p[2]), x: str(p[3], TEXT_LIMIT), media: p[4] ? 1 : 0, ph: '' } as Post] : [];
+    });
+    const h = str(handle, 40);
+    const clean: Seller = {
+      id: sid, name: str(name, 200) || 'Unknown seller', total: num(total), first: num(first), last: num(last),
+      groups: counts, posts: ps, fromPile: 1, handle: isUsername(h) ? h : undefined,
+      contacts: (Array.isArray(contacts) ? contacts : []).filter((c): c is string => typeof c === 'string').slice(0, 6).map(c => c.slice(0, 60)),
+    };
+    const mine = state.sellers[sid];
+    if (!mine || mine.fromPile) { state.sellers[sid] = clean; continue; }
+    for (const [gid, n] of Object.entries(counts)) {
+      if (mine.groups[gid] != null) continue;
+      mine.groups[gid] = n;
+      mine.total += n;
+      mine.posts = mine.posts.concat(ps.filter(p => p.g === gid)).sort((a, b) => b.t - a.t).slice(0, 6);
+    }
+    if (!mine.handle && clean.handle) mine.handle = clean.handle;
+  }
+
+  // Drop synced sellers and groups that the sending device no longer has.
+  for (const s of Object.values(state.sellers)) if (s.fromPile && !seenS.has(s.id)) delete state.sellers[s.id];
+  for (const g of Object.values(state.groups)) if (g.fromPile && !seenG.has(g.id)) delete state.groups[g.id];
+  return seenS.size;
+}
+
+async function receiveList(force = false): Promise<boolean> {
+  const raw = (await getMany(['pm'])).pm;
+  if (!raw) return false;
+  const m = obj((() => { try { return JSON.parse(raw); } catch { return null; } })());
+  const id = str(m.id, 40), n = num(m.n), len = num(m.len), sum = num(m.sum);
+  if (!id || !(n > 0) || n > MAX_PIECES || (!force && id === getState().sync.pileId)) return false;
+  if (!canCompress) { onError?.('This Telegram app is too old to receive the seller list. Update Telegram.'); return false; }
+  const keys = Array.from({ length: n }, (_, i) => 'p' + i);
+  setStatus({ phase: 'receiving', done: 0, total: n });
+  const vals = await getMany(keys, d => setStatus({ phase: 'receiving', done: d, total: n }));
+  const b64 = keys.map(k => vals[k] || '').join('');
+  if (b64.length !== len || hash32(b64) !== sum) {
+    setStatus({ phase: 'error', message: 'Your computer is still sending the seller list. Check again in a minute.' });
+    return false;
+  }
+  const list = JSON.parse(await gunzipB64(b64));
+  update(s => {
+    const count = mergeList(s, list);
+    s.sync.pileId = id;
+    s.sync.receivedAt = Date.now();
+    s.sync.received = count;
+  }, { immediate: true });
+  return true;
+}
+
+// ---------- start-up and manual sync ----------
+
+let syncing = false;
+
+/**
+ * Pull choices, notes and any newer seller list; push what only this device has; send this
+ * device's list if it changed. Returns true when a seller list arrived.
+ */
+export async function cloudSync(opts: { force?: boolean } = {}): Promise<boolean> {
+  if (!CLOUD || syncing) return false;
+  syncing = true;
+  let received = false;
+  let listMissing = false;
+  try {
+    setStatus({ phase: 'checking' });
+    const keys = await getKeys();
+
+    // The first version stored one key per seller. Merge those, then free the keys.
+    const legacy = keys.filter(k => k.startsWith('c_'));
+    if (legacy.length) {
+      const vals = await getMany(legacy);
+      update(s => {
+        for (const raw of Object.values(vals)) { try { mergeRemote(s, JSON.parse(raw)); } catch { /* skip */ } }
+      });
+      saveNow();
+      await removeMany(legacy);
+    }
+
+    const present = keys.filter(isSlotKey);
+    const vals = await getMany(present);
+    const remote: Record<string, Slot> = {};
+    for (const k of ALL_SLOTS) remote[k] = await unpackSlot(vals[k]);
+    update(s => { for (const k of present) mergeSlot(s, k, remote[k]); }, { sellers: false });
+    const state = getState();
+    for (const k of ALL_SLOTS) if (!sameSlot(buildSlot(state, k), remote[k])) dirty.add(k);
+    await flushSlots();
+
+    if (keys.includes('pm')) received = await receiveList(opts.force);
+    else listMissing = true;
+    if (status.phase !== 'error') setStatus({ phase: 'idle' });
+  } catch (e) {
+    setStatus({ phase: 'error', message: `Telegram sync failed: ${(e as Error).message}` });
+  } finally {
+    syncing = false;
+  }
+  const s = getState();
+  if (pileSupported && ownGroups(s) && (s.sync.pileDirty || listMissing || roomFreed(s))) void sendList();
+  return received;
+}
+
+export async function cloudEraseAll() {
   if (!CLOUD) return;
-  const cloud = CLOUD;
-  cloud.getKeys((err, keys) => {
-    if (err || !Array.isArray(keys)) return;
-    const ours = keys.filter(k => k.startsWith('c_'));
-    if (ours.length) cloud.removeItems(ours);
-  });
+  try { await removeMany(await getKeys()); } catch { /* best effort */ }
 }

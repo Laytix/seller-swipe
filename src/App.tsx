@@ -1,7 +1,7 @@
 import { AppRoot, Tabbar } from '@telegram-apps/telegram-ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { queue } from './lib/actions';
-import { cloudPull, setCloudErrorHandler } from './lib/cloud';
+import { cloudSync, setCloudErrorHandler } from './lib/cloud';
 import { getState, setSaveErrorHandler, useAppState } from './lib/store';
 import { tg, tgAtLeast } from './lib/telegram';
 import { BackupIcon, LoadIcon, SellersIcon, SwipeIcon } from './components/Icons';
@@ -35,16 +35,18 @@ function Shell() {
   // Error messages from the storage and sync layers.
   useEffect(() => {
     setSaveErrorHandler(() => toast('Browser storage is full. Copy a backup, then forget old groups on the Load tab.', 7000));
-    setCloudErrorHandler(() => toast('Telegram sync is full or unavailable. Your choices are still saved on this device.', 5000));
+    setCloudErrorHandler(msg => toast(msg, 5000));
   }, [toast]);
 
-  // Pull synced choices once. A device with only synced data (e.g. a phone) goes straight to the list.
+  // Sync with Telegram on start. When a seller list arrives (e.g. on a phone), go and swipe it.
   useEffect(() => {
-    cloudPull(() => {
-      const s = getState();
-      if (!Object.keys(s.groups).length && Object.keys(s.sellers).length) setView(v => (v === 'load' ? 'sellers' : v));
+    void cloudSync().then(received => {
+      if (received && queue(getState()).length) {
+        setView(v => (v === 'load' ? 'swipe' : v));
+        toast('Seller list received from your other device');
+      }
     });
-  }, []);
+  }, [toast]);
 
   // Telegram's back button: closes the open seller, otherwise returns to Swipe.
   useEffect(() => {

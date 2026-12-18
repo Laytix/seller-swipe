@@ -5,7 +5,7 @@ Sort the sellers in your Telegram buy/sell groups one card at a time: **Keep**, 
 It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegram-apps/telegram-ui`). There's no server code; the build is a static site. It runs in two ways:
 
 - **In any browser.** Open the page and load your exports.
-- **As a Telegram Mini App.** It picks up Telegram's colours, uses haptics and the back button, and **syncs your choices and notes to your Telegram account** (CloudStorage), so you can decide on a computer and see the result on your phone.
+- **As a Telegram Mini App.** It picks up Telegram's colours, uses haptics and the back button, and **syncs through your Telegram account** (CloudStorage): load exports on a computer, then swipe on your phone. Choices and notes sync both ways.
 
 ## How it works
 
@@ -20,7 +20,7 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
 6. **Sellers** lists everyone by choice, with search.
 7. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
-Files are read in the browser and never uploaded. What's saved (in `localStorage`): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
+Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
 
 ### Limits
 
@@ -29,7 +29,8 @@ Files are read in the browser and never uploaded. What's saved (in `localStorage
 - The username guess is a guess: a seller could write "DM @…" with someone else's handle. The card says where the username came from.
 - Usernames are found when an export is loaded. For sellers saved before this feature, load any export of their group again (even one you already loaded) to fill them in.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
-- Telegram sync holds choices and notes for up to about 1000 sellers (1024 keys of CloudStorage). Posts and photos don't sync.
+- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices and notes are packed into 160 shared keys, so they scale to tens of thousands of sellers. The seller list gets the rest (about 3.4 MB after compression): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
+- The computer that loaded the exports sends the list; other devices receive it. Sending 9,000 sellers is about 500 writes and takes under a minute.
 
 ## Run it locally
 
@@ -52,7 +53,7 @@ Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for try
 - `src/lib/`: data and logic, with no UI.
   - `importer.ts` reads exports.
   - `store.ts` handles saving.
-  - `cloud.ts` handles Telegram sync.
+  - `cloud.ts` handles Telegram sync (choice/note slots and the compressed seller list); `pack.ts` compresses; `idb.ts` and `store.ts` keep data in IndexedDB.
   - `backup.ts`, `actions.ts` and `links.ts` cover backups, decisions and links back into Telegram.
   - `telegram.ts` wraps the Mini App API.
 - `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).
@@ -71,6 +72,6 @@ Every push to `main` runs `.github/workflows/deploy.yml`, which builds the site 
    - `/newbot` to create a bot (if you don't have one).
    - `/newapp`, choose the bot, and give it the HTTPS URL. You get a link like `https://t.me/yourbot/sellerswipe`.
    - Optionally, `/mybots` → your bot → **Bot Settings** → **Menu Button** → set the same URL, so the app opens from the bot chat.
-3. Open the link in Telegram. Loading exports works best in **Telegram Desktop** (that's where the export files are). On your phone, the **Sellers** tab shows the synced choices and notes.
+3. Open the link in Telegram. Loading exports works best in **Telegram Desktop** (that's where the export files are). Then open the same link on your phone: the seller list arrives and you can swipe there. **Phone sync** on the Load tab shows what was sent and received.
 
 `telegram-web-app.js` is loaded from telegram.org as Telegram's docs say. It has no integrity hash because Telegram updates that file in place.

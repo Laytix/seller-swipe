@@ -54,7 +54,7 @@ export function BackupView({ go }: { go: (v: View) => void }) {
     resetState();
     clearPhotos();
     clearUndo();
-    cloudEraseAll();
+    void cloudEraseAll();
     go('load');
     toast('Erased');
   };
@@ -66,7 +66,7 @@ export function BackupView({ go }: { go: (v: View) => void }) {
           <div className="pad">
             <p>Your sellers, choices, groups and notes are kept only in this browser. Copy a backup now and then into a note to yourself, or to move to another device.</p>
             {cloudEnabled && (
-              <p className="callout">You're inside Telegram, so your choices and notes also sync to your Telegram account and show up on your other devices. Posts and photos don't sync.</p>
+              <p className="callout">You're inside Telegram, so your choices, notes and seller list also sync through your Telegram account to your other devices (see Phone sync on the Load tab). Photos don't sync.</p>
             )}
             <div className="row">
               <Button onClick={copy}>Copy backup</Button>

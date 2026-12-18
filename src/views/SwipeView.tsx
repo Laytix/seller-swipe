@@ -155,12 +155,12 @@ export function SwipeView({ state, go }: { state: State; go: (v: View) => void }
     <div className="view">
       <div className="toolbar">
         <Select header="Group" value={groupValue}
-          onChange={e => { unpin(); update(s => { s.prefs.group = e.target.value; }); }}>
+          onChange={e => { unpin(); update(s => { s.prefs.group = e.target.value; }, { sellers: false }); }}>
           <option value="all">All groups</option>
           {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
         </Select>
         <Select header="Order" value={state.prefs.sort}
-          onChange={e => { unpin(); update(s => { s.prefs.sort = e.target.value === 'recent' ? 'recent' : 'active'; }); }}>
+          onChange={e => { unpin(); update(s => { s.prefs.sort = e.target.value === 'recent' ? 'recent' : 'active'; }, { sellers: false }); }}>
           <option value="active">Most posts</option>
           <option value="recent">Newest</option>
         </Select>
