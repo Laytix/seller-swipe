@@ -8,6 +8,7 @@
 //   c_<id>    the first version's one-key-per-seller format: merged once, then deleted
 // The computer that loads exports sends the seller list (with the newest posts of sellers still to
 // decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
+import { isDeleted, leftContacts } from './deleted';
 import { mergeRanges, TEXT_LIMIT } from './importer';
 import { canCompress, gunzipB64, gzipB64, hash32 } from './pack';
 import { getState, saveNow, touch, update } from './store';
@@ -266,7 +267,8 @@ const ownGroups = (state: State) => Object.values(state.groups).some(g => !g.fro
 /** Sellers whose posts matter on other devices, most active first (the Swipe order). */
 function postPriority(state: State): Seller[] {
   return Object.values(state.sellers)
-    .filter(s => s.posts.length && (!state.choices[s.id] || state.choices[s.id].v === 'maybe'))
+    // Deleted accounts that left no contact are dead ends: don't spend sync space on their posts.
+    .filter(s => s.posts.length && (!state.choices[s.id] || state.choices[s.id].v === 'maybe') && (!isDeleted(s) || leftContacts(s)))
     .sort((a, b) => b.total - a.total || b.last - a.last);
 }
 
@@ -284,7 +286,7 @@ function buildList(state: State, prio: Seller[], withPosts: number, postsEach: n
     const posts = give.has(x.id)
       ? x.posts.filter(p => gi.has(p.g)).slice(0, postsEach).map(p => [gi.get(p.g), p.m, p.t, p.x.slice(0, textLen), p.media])
       : [];
-    return [x.id, x.name, x.total, x.first, x.last, groups, x.contacts, x.handle || '', posts];
+    return [x.id, x.name, x.total, x.first, x.last, groups, x.contacts, x.handle || '', posts, x.deleted ? 1 : 0];
   });
   return JSON.stringify({ v: 1, g, s });
 }
@@ -418,7 +420,7 @@ function mergeList(state: State, raw: unknown): number {
   }
 
   for (const row of sRows) {
-    const [id, name, total, first, last, groups, contacts, handle, posts] = Array.isArray(row) ? row : [];
+    const [id, name, total, first, last, groups, contacts, handle, posts, deleted] = Array.isArray(row) ? row : [];
     const sid = str(id, 200);
     if (!/^[A-Za-z]+\d+$/.test(sid)) continue;
     seenS.add(sid);
@@ -433,7 +435,7 @@ function mergeList(state: State, raw: unknown): number {
     const h = str(handle, 40);
     const clean: Seller = {
       id: sid, name: str(name, 200) || 'Unknown seller', total: num(total), first: num(first), last: num(last),
-      groups: counts, posts: ps, fromPile: 1, handle: isUsername(h) ? h : undefined,
+      groups: counts, posts: ps, fromPile: 1, handle: isUsername(h) ? h : undefined, ...(deleted ? { deleted: 1 as const } : {}),
       contacts: (Array.isArray(contacts) ? contacts : []).filter((c): c is string => typeof c === 'string').slice(0, 6).map(c => c.slice(0, 60)),
     };
     const mine = state.sellers[sid];
@@ -445,6 +447,7 @@ function mergeList(state: State, raw: unknown): number {
       mine.posts = mine.posts.concat(ps.filter(p => p.g === gid)).sort((a, b) => b.t - a.t).slice(0, 6);
     }
     if (!mine.handle && clean.handle) mine.handle = clean.handle;
+    if (clean.deleted) mine.deleted = 1;
   }
 
   // Drop synced sellers and groups that the sending device no longer has.

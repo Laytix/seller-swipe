@@ -5,6 +5,7 @@ import { TEXT_LIMIT } from '../lib/importer';
 import { latestPostLink, postLink, profileTarget } from '../lib/links';
 import { photoKey, photoUrl } from '../lib/photos';
 import { addTag, allTags, removeTag, setNote } from '../lib/actions';
+import { deletedInfo, isDeleted } from '../lib/deleted';
 import { isDark, openLink } from '../lib/telegram';
 import { CHOICES, cleanTag, isPublicGroup, MAX_TAGS, type ChoiceValue, type Post, type Seller, type State } from '../lib/types';
 import { TelegramPost } from './TelegramPost';
@@ -84,9 +85,47 @@ interface Props {
   state: State;
   seller: Seller;
   onChoose: (v: ChoiceValue) => void;
+  /** Open another seller's sheet (for "probably the same person" links). */
+  onOpenSeller?: (id: string) => void;
 }
 
-export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ state, seller: s, onChoose }, ref) {
+/** Deleted accounts: what's left of them. Any account: other accounts that share its phone number or @username. */
+function AccountNotes({ state, seller, onOpenSeller }: { state: State; seller: Seller; onOpenSeller?: (id: string) => void }) {
+  const gone = isDeleted(seller);
+  const same = (deletedInfo(state).sameAs.get(seller.id) || []).map(id => state.sellers[id]).filter(Boolean);
+  if (!gone && !same.length) return null;
+  const name = (o: Seller) => isDeleted(o) && /^deleted account$/i.test(o.name) ? 'a deleted account' : o.name;
+  return (
+    <div className={`account-note${gone ? ' gone' : ''}`}>
+      {gone && (
+        <p>
+          <b>Deleted account.</b>{' '}
+          {seller.contacts.length || seller.handle
+            ? 'They can\u2019t be messaged on Telegram any more, but they left contacts in their posts (above). A phone number may still work on WhatsApp or by call.'
+            : 'They left no phone number or username in their posts, so there\u2019s no way to reach them.'}
+        </p>
+      )}
+      {same.length > 0 && (
+        <p>
+          {gone ? 'Probably the same person, on a live account: ' : 'Shares a phone number or username with '}
+          {same.slice(0, 4).map((o, i) => (
+            <span key={o.id}>
+              {i > 0 && ', '}
+              {onOpenSeller
+                ? <button className="linkish" onClick={() => onOpenSeller(o.id)}>{name(o)}</button>
+                : name(o)}
+              {!gone && isDeleted(o) && name(o) !== 'a deleted account' ? ' (deleted)' : ''}
+            </span>
+          ))}
+          {same.length > 4 ? ` and ${same.length - 4} more` : ''}
+          {gone ? '.' : '. Possibly their old account.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ state, seller: s, onChoose, onOpenSeller }, ref) {
   const groups = Object.keys(s.groups).map(id => state.groups[id]).filter(Boolean);
   const note = state.notes[s.id]?.t ?? '';
   const choice = state.choices[s.id]?.v;
@@ -113,6 +152,7 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
           <h2>{s.name}</h2>
           <div className="meta">{meta || 'Synced from your other device'}</div>
         </div>
+        {isDeleted(s) && <span className="pill pill-gone">Deleted</span>}
         {choice && <span className={`pill pill-${choice}`}>{CHOICES[choice]}</span>}
       </header>
 
@@ -128,6 +168,8 @@ export const SellerCard = forwardRef<HTMLElement, Props>(function SellerCard({ s
           {s.contacts.map((c, i) => <span key={c}>{i > 0 && ', '}<Contact value={c} /></span>)}
         </div>
       )}
+
+      <AccountNotes state={state} seller={s} onOpenSeller={onOpenSeller} />
 
       <div className="open-row">
         {profile && <Button mode="filled" size="m" onClick={() => openLink(profile.url)}>{profile.label}</Button>}

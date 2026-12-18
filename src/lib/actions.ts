@@ -1,5 +1,6 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
 import { pushChoice, pushNote, pushTags } from './cloud';
+import { isDeleted, leftContacts } from './deleted';
 import { getQueueVersion, getState, update } from './store';
 import { haptic } from './telegram';
 import { cleanTag, MAX_TAGS, type Choice, type ChoiceValue, type Seller, type State } from './types';
@@ -13,7 +14,7 @@ export const unpin = () => { pinned = null; };
 
 // Sorting tens of thousands of sellers on every render (e.g. each keystroke in a note) is slow on
 // phones, so the order is cached until something that affects it changes.
-let cached: { key: string; list: Seller[]; hidden: number } | null = null;
+let cached: { key: string; list: Seller[]; hidden: number; deletedHidden: number } | null = null;
 
 function cachedQueue(state: State) {
   const key = `${getQueueVersion()}|${pinned}`;
@@ -35,13 +36,26 @@ export function newestPost(state: State): number {
 export const queue = (state: State): Seller[] => cachedQueue(state).list;
 /** How many sellers left to decide the Posts / Active filters are hiding. */
 export const hiddenByFilters = (state: State): number => cachedQueue(state).hidden;
+/** How many deleted accounts left to decide the Accounts filter is hiding. */
+export const deletedHidden = (state: State): number => cachedQueue(state).deletedHidden;
 
-function buildQueue(state: State): { list: Seller[]; hidden: number } {
-  const { group: gf, minPosts, days } = state.prefs;
+/** Whether the Accounts filter lets this seller through. */
+export function accountsOk(state: State, s: Seller): boolean {
+  const a = state.prefs.accounts;
+  if (a === 'all') return true;
+  const gone = isDeleted(s);
+  if (a === 'live') return !gone;
+  if (a === 'deleted') return gone && leftContacts(s);
+  return !gone || leftContacts(s); // 'useful'
+}
+
+function buildQueue(state: State): { list: Seller[]; hidden: number; deletedHidden: number } {
+  const { group: gf, minPosts, days, accounts } = state.prefs;
   const since = days > 0 ? newestPost(state) - days * 86400 : 0;
-  let hidden = 0;
+  let hidden = 0, deletedHidden = 0;
   const list = Object.values(state.sellers).filter(s => {
     if (state.choices[s.id] || !s.posts.length || (gf !== 'all' && s.groups[gf] == null)) return false;
+    if (!accountsOk(state, s)) { if (accounts !== 'deleted') deletedHidden++; return false; }
     if (s.total < minPosts || s.last < since) { hidden++; return false; }
     return true;
   });
@@ -51,7 +65,7 @@ function buildQueue(state: State): { list: Seller[]; hidden: number } {
     const i = list.findIndex(s => s.id === pinned);
     if (i > 0) list.unshift(list.splice(i, 1)[0]);
   }
-  return { list, hidden };
+  return { list, hidden, deletedHidden };
 }
 
 export function decide(id: string, v: ChoiceValue) {

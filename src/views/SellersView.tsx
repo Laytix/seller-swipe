@@ -1,6 +1,7 @@
 import { Cell, Input, List, Modal, Section, SegmentedControl, Select } from '@telegram-apps/telegram-ui';
 import { useDeferredValue, useState } from 'react';
 import { decide } from '../lib/actions';
+import { isDeleted, leftContacts } from '../lib/deleted';
 import { CHOICES, type ChoiceValue, type Seller, type State } from '../lib/types';
 import { fmtDate, plural } from '../lib/util';
 import { SellerAvatar, SellerCard } from '../components/SellerCard';
@@ -36,6 +37,7 @@ export function SellersView({ state, detail, setDetail }: Props) {
   const [tagFilter, setTagFilter] = useState('all');   // 'all', 'none' or a tag
   const [groupFilter, setGroupFilter] = useState('all');
   const [sort, setSort] = useState<'recent' | 'posts' | 'name'>('recent');
+  const [acct, setAcct] = useState<'all' | 'live' | 'contacts' | 'empty'>('all');
 
   const tabOf = (s: Seller): ListTab => state.choices[s.id]?.v ?? 'todo';
   const all = Object.values(state.sellers);
@@ -54,10 +56,12 @@ export function SellersView({ state, detail, setDetail }: Props) {
   const tagOptions = [...tagCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const tagOk = (s: Seller) => tagFilter === 'all' || (tagFilter === 'none' ? !tagsOf(s).length : tagsOf(s).includes(tagFilter));
   const groupOk = (s: Seller) => groupFilter === 'all' || s.groups[groupFilter] != null;
+  const acctOk = (s: Seller) => acct === 'all' || (acct === 'live' ? !isDeleted(s)
+    : isDeleted(s) && (acct === 'contacts' ? leftContacts(s) : !leftContacts(s)));
   const order = sort === 'name' ? (a: Seller, b: Seller) => a.name.localeCompare(b.name)
     : sort === 'posts' ? (a: Seller, b: Seller) => b.total - a.total || (b.last || 0) - (a.last || 0)
     : (a: Seller, b: Seller) => (b.last || 0) - (a.last || 0);
-  const rows = inTab.filter(s => tagOk(s) && groupOk(s) && matches(s)).sort(order);
+  const rows = inTab.filter(s => tagOk(s) && groupOk(s) && acctOk(s) && matches(s)).sort(order);
   const groups = Object.values(state.groups).sort((a, b) => a.name.localeCompare(b.name));
 
   const open = detail ? state.sellers[detail] : undefined;
@@ -85,6 +89,12 @@ export function SellersView({ state, detail, setDetail }: Props) {
           <option value="all">All groups</option>
           {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
         </Select>
+        <Select header="Accounts" value={acct} onChange={e => setAcct(e.target.value as typeof acct)}>
+          <option value="all">All accounts</option>
+          <option value="live">Live only</option>
+          <option value="contacts">Deleted, with contacts</option>
+          <option value="empty">Deleted, no contacts</option>
+        </Select>
         <Select header="Sort" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
           <option value="recent">Last posted</option>
           <option value="posts">Most posts</option>
@@ -94,10 +104,10 @@ export function SellersView({ state, detail, setDetail }: Props) {
 
       <List className="list-flush">
         <Section footer={rows.length > MAX_ROWS ? `Showing ${MAX_ROWS} of ${rows.length}. Search to narrow it down.` : undefined}>
-          {rows.length === 0 && <Cell className="empty-cell">{q || tagFilter !== 'all' || groupFilter !== 'all' ? 'No matches.' : 'Nobody here yet.'}</Cell>}
+          {rows.length === 0 && <Cell className="empty-cell">{q || tagFilter !== 'all' || groupFilter !== 'all' || acct !== 'all' ? 'No matches.' : 'Nobody here yet.'}</Cell>}
           {rows.slice(0, MAX_ROWS).map(s => {
             const groups = Object.keys(s.groups).length;
-            const meta = [s.total ? plural(s.total, 'post') : '', groups ? plural(groups, 'group') : '', s.last ? 'last ' + fmtDate(s.last) : '']
+            const meta = [isDeleted(s) ? 'Deleted account' : '', s.total ? plural(s.total, 'post') : '', groups ? plural(groups, 'group') : '', s.last ? 'last ' + fmtDate(s.last) : '']
               .filter(Boolean).join(' · ');
             const note = state.notes[s.id]?.t;
             const tags = tagsOf(s);
@@ -117,7 +127,7 @@ export function SellersView({ state, detail, setDetail }: Props) {
       <Modal className="seller-modal" open={!!open} onOpenChange={o => { if (!o) setDetail(null); }} header={<Modal.Header />}>
         {open && (
           <div className="modal-body">
-            <SellerCard state={state} seller={open} onChoose={v => {
+            <SellerCard state={state} seller={open} onOpenSeller={setDetail} onChoose={v => {
               decide(open.id, v);
               setDetail(null);
               toast(`${open.name} → ${CHOICES[v]}`);

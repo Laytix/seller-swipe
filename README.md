@@ -21,6 +21,7 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
    - **Swipe filters:** **Posts** (2+, 3+, 5+, 10+) and **Active** (last 7 / 30 / 90 days, counted back from your newest loaded post) cut the pile; the count shows how many are hidden.
    - **Tags:** add your own on any card (e.g. *phones*, *trusted*). Tags you've used before are one tap away. They sync between devices and are in backups.
    - The same person posting in several groups is one card: sellers are matched by their Telegram account ID, which is the same in every group.
+   - **Deleted accounts** (exports name them "Deleted Account" or leave the name empty): the account can't be messaged, but their posts may hold a phone number or another @username. By default Swipe hides deleted accounts that left no contacts and shows a count; those that left contacts stay, marked **Deleted**. The **Accounts** filter (Swipe and Sellers) picks live only, deleted with contacts, or everyone. If a deleted account's phone number (last 10 digits) or @username also appears for a live seller, both cards say they're probably the same person, with a link to the other card. Contacts shared by more than 3 live sellers (a group admin's handle, say) are ignored for this.
 7. **Load** shows each group's date range and the **From** date to use for your next export. Overlapping exports never double-count.
 
 Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
@@ -30,6 +31,7 @@ Files are read in the browser and never uploaded. What's saved (in the browser's
 - **Telegram exports are a manual step.** A Mini App can't read a group's history by itself. Automating that would need a bot added to each group plus a server (or a userbot/MTProto client), which is a later version.
 - Exports have no profile pictures and no usernames for senders. That's why profile photos only appear for public groups (through Telegram's post widget), and why the Mini App needs a username found in the seller's posts.
 - The username guess is a guess: a seller could write "DM @…" with someone else's handle. The card says where the username came from.
+- A seller saved before deleted-account detection is still caught if their name is "Deleted Account". One whose old name was kept is flagged the next time an export of their group is loaded.
 - Usernames are found when an export is loaded. For sellers saved before this feature, load any export of their group again (even one you already loaded) to fill them in.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
 - Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices, notes and tags are packed into 320 shared keys (enough for about 45,000 decisions). The seller list gets the rest (about 2.8 MB after compression; tested with 30,600 sellers): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
@@ -58,6 +60,7 @@ Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for try
   - `store.ts` handles saving.
   - `cloud.ts` handles Telegram sync (choice/note slots and the compressed seller list); `pack.ts` compresses; `idb.ts` and `store.ts` keep data in IndexedDB.
   - `backup.ts`, `actions.ts` and `links.ts` cover backups, decisions and links back into Telegram.
+  - `deleted.ts` spots deleted accounts and matches them to live ones by shared contacts.
   - `telegram.ts` wraps the Mini App API.
 - `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).
 - `src/components/SellerCard.tsx`: the seller card used on Swipe and in the Sellers sheet.

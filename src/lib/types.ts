@@ -30,6 +30,8 @@ export interface Seller {
   handle?: string;
   /** Came from another device through Telegram sync (replaced whenever a newer list arrives). */
   fromPile?: 1;
+  /** The account has been deleted (an export showed "Deleted Account"). Deletion is permanent. */
+  deleted?: 1;
 }
 
 export interface Group {
@@ -51,8 +53,12 @@ export const isPublicGroup = (g: Group) => /^public_/.test(g.type || '');
 
 export interface Choice { v: ChoiceValue; at: number }
 export interface Note { t: string; at: number }
+/** Swipe filter on deleted accounts. Default: live sellers, plus deleted ones that left a phone number or username. */
+export type AccountsFilter = 'useful' | 'live' | 'deleted' | 'all';
+
 export interface Prefs {
   sort: 'active' | 'recent';
+  accounts: AccountsFilter;
   group: string;
   minPosts: number;   // Swipe filter: only sellers with at least this many posts
   days: number;       // Swipe filter: only sellers who posted in the last N days (0 = any time)
@@ -92,6 +98,6 @@ export interface State {
 }
 
 export const emptyState = (): State => ({
-  v: 1, groups: {}, sellers: {}, choices: {}, notes: {}, prefs: { sort: 'active', group: 'all', minPosts: 1, days: 0 },
+  v: 1, groups: {}, sellers: {}, choices: {}, notes: {}, prefs: { sort: 'active', accounts: 'useful', group: 'all', minPosts: 1, days: 0 },
   undone: {}, tags: {}, sync: {},
 });

@@ -1,10 +1,10 @@
 import { Button, Placeholder, Select } from '@telegram-apps/telegram-ui';
 import { useEffect, useRef } from 'react';
-import { canUndo, decide, hiddenByFilters, newestPost, queue, undo, unpin } from '../lib/actions';
+import { canUndo, decide, deletedHidden, hiddenByFilters, newestPost, queue, undo, unpin } from '../lib/actions';
 import { sellerLink } from '../lib/links';
 import { update } from '../lib/store';
 import { openLink } from '../lib/telegram';
-import type { ChoiceValue, State } from '../lib/types';
+import type { AccountsFilter, ChoiceValue, State } from '../lib/types';
 import { fmtDate, plural } from '../lib/util';
 import { SellerCard } from '../components/SellerCard';
 import { useToast } from '../toast';
@@ -12,7 +12,7 @@ import type { View } from '../App';
 
 const SWIPE_DISTANCE = 110;
 
-export function SwipeView({ state, go }: { state: State; go: (v: View) => void }) {
+export function SwipeView({ state, go, openSeller }: { state: State; go: (v: View) => void; openSeller: (id: string) => void }) {
   const toast = useToast();
   const list = queue(state);
   const current = list[0];
@@ -109,23 +109,29 @@ export function SwipeView({ state, go }: { state: State; go: (v: View) => void }
   const groupValue = state.prefs.group === 'all' || state.groups[state.prefs.group] ? state.prefs.group : 'all';
 
   const hidden = hiddenByFilters(state);
-  const filtered = state.prefs.minPosts > 1 || state.prefs.days > 0;
+  const goneHidden = deletedHidden(state);
+  const filtered = state.prefs.minPosts > 1 || state.prefs.days > 0 || state.prefs.accounts !== 'useful';
   const setPref = (fn: (p: State['prefs']) => void) => { unpin(); update(s => fn(s.prefs), { sellers: false }); };
-  const clearFilters = () => setPref(p => { p.minPosts = 1; p.days = 0; });
+  const clearFilters = () => setPref(p => { p.minPosts = 1; p.days = 0; p.accounts = 'useful'; });
 
   let body;
   if (current) {
     body = (
       <>
-        <p className="progress">{plural(list.length, 'seller')} to go{hidden ? ` · ${hidden.toLocaleString('en')} hidden by filters` : ''}</p>
-        <SellerCard key={current.id} ref={cardRef} state={state} seller={current} onChoose={choose} />
+        <p className="progress">
+          {plural(list.length, state.prefs.accounts === 'deleted' ? 'deleted account' : 'seller')} to go
+          {hidden ? ` · ${hidden.toLocaleString('en')} hidden by filters` : ''}
+          {goneHidden ? ` · ${plural(goneHidden, 'deleted account')} hidden` : ''}
+        </p>
+        <SellerCard key={current.id} ref={cardRef} state={state} seller={current} onChoose={choose} onOpenSeller={openSeller} />
       </>
     );
-  } else if (hidden) {
+  } else if (hidden || (filtered && goneHidden)) {
+    const n = hidden + (state.prefs.accounts !== 'useful' ? goneHidden : 0);
     body = (
       <Placeholder
         header="Nobody left with these filters"
-        description={`${plural(hidden, 'more seller')} left to decide ${hidden === 1 ? 'is' : 'are'} hidden by the Posts or Active filter.`}
+        description={`${plural(n, 'more seller')} left to decide ${n === 1 ? 'is' : 'are'} hidden by your filters.`}
         action={<Button onClick={clearFilters}>Show everyone</Button>}
       />
     );
@@ -176,6 +182,13 @@ export function SwipeView({ state, go }: { state: State; go: (v: View) => void }
           onChange={e => setPref(p => { p.sort = e.target.value === 'recent' ? 'recent' : 'active'; })}>
           <option value="active">Most posts</option>
           <option value="recent">Newest</option>
+        </Select>
+        <Select header="Accounts" value={state.prefs.accounts}
+          onChange={e => setPref(p => { p.accounts = e.target.value as AccountsFilter; })}>
+          <option value="useful">Live + deleted with contacts</option>
+          <option value="live">Live only</option>
+          <option value="deleted">Deleted, with contacts</option>
+          <option value="all">Everyone</option>
         </Select>
         <Select header="Posts" value={String(state.prefs.minPosts)}
           onChange={e => setPref(p => { p.minPosts = Number(e.target.value) || 1; })}>

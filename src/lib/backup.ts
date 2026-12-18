@@ -11,7 +11,7 @@ export function makeBackup() {
   const sellers: Record<string, unknown> = {};
   for (const s of Object.values(state.sellers)) {
     sellers[s.id] = { name: s.name, groups: s.groups, total: s.total, first: s.first, last: s.last, contacts: s.contacts,
-      link: latestPostLink(state, s) || '', handle: sellerHandle(state, s) || '' };
+      link: latestPostLink(state, s) || '', handle: sellerHandle(state, s) || '', ...(s.deleted ? { deleted: 1 } : {}) };
   }
   return { app: 'seller-swipe', v: 1, at: Date.now(), groups: state.groups, sellers, choices: state.choices, notes: state.notes, tags: state.tags };
 }
@@ -60,12 +60,13 @@ export function restoreBackup(text: string): string {
           id, name: str(s.name, 200) || 'Unknown seller', groups, posts: [], total: num(s.total),
           first: num(s.first), last: num(s.last),
           contacts: (Array.isArray(s.contacts) ? s.contacts : []).filter((c): c is string => typeof c === 'string').slice(0, 6).map(c => c.slice(0, 60)),
-          cloudLink: link, handle,
+          cloudLink: link, handle, ...(s.deleted ? { deleted: 1 as const } : {}),
         };
       } else {
         for (const [gid, n] of Object.entries(groups)) if (mine.groups[gid] == null) { mine.groups[gid] = n; mine.total += n; }
         if (!mine.cloudLink && link) mine.cloudLink = link;
         if (!mine.handle && handle) mine.handle = handle;
+        if (s.deleted) mine.deleted = 1;
       }
     }
     for (const [id, raw] of Object.entries(obj(b.tags))) {

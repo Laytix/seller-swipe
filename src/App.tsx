@@ -31,6 +31,8 @@ function Shell() {
   const tabbar = useRef<HTMLDivElement>(null);
 
   const go = (v: View) => { setDetail(null); setView(v); window.scrollTo({ top: 0 }); };
+  // Open one seller's sheet (e.g. the live account a deleted one probably moved to).
+  const openSeller = (id: string) => { setView('sellers'); setDetail(id); };
 
   // Error messages from the storage and sync layers.
   useEffect(() => {
@@ -81,7 +83,7 @@ function Shell() {
   return (
     <>
       <main className="main">
-        {view === 'swipe' && <SwipeView state={state} go={go} />}
+        {view === 'swipe' && <SwipeView state={state} go={go} openSeller={openSeller} />}
         {view === 'sellers' && <SellersView state={state} detail={detail} setDetail={setDetail} />}
         {view === 'load' && <LoadView state={state} go={go} />}
         {view === 'backup' && <BackupView go={go} />}

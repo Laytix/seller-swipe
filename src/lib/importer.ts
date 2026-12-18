@@ -75,6 +75,8 @@ export function mergeRanges(ranges: [number, number][]): [number, number][] {
 // ---- Guessing a seller's own @username from their posts ----
 // Exports don't include usernames. Sellers often write "DM @me" or repeat the same handle,
 // so each mention scores 1, and 2 more when it follows a contact word.
+export const DELETED_NAME = /^deleted account$/i;
+
 const CONTACT_WORDS = /(dm|inbox|pm|contact|message|msg|chat|call|text|reach|order|whatsapp|telegram|tg)\b[^@\n]{0,15}$/i;
 const MAX_HANDLES = 8;
 
@@ -143,11 +145,14 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
     }
 
     const sid = String(m.from_id);
+    // Exports show a deleted sender as "Deleted Account" (or with no name).
+    const goneNow = !m.from || DELETED_NAME.test(m.from);
     let s = state.sellers[sid];
     if (!s) {
-      s = state.sellers[sid] = { id: sid, name: m.from || 'Deleted account', groups: {}, posts: [], total: 0, first: t, last: 0, contacts: [] };
+      s = state.sellers[sid] = { id: sid, name: m.from || 'Deleted Account', groups: {}, posts: [], total: 0, first: t, last: 0, contacts: [] };
       stats.newSellers++;
     }
+    if (goneNow && sid.startsWith('user')) s.deleted = 1;
 
     const mentions = contactsFrom(m);
     if (!touched.has(s) && s.handles === undefined && s.total > 0) backfill.add(s);
@@ -164,7 +169,8 @@ function importChat(state: State, chat: RawChat, findPhoto: FindPhoto, stats: Im
       if (backfill.has(s)) scoreHandles(s, text, mentions);
     }
 
-    if (t >= (s.last || 0)) { s.last = t; if (m.from) s.name = m.from; }
+    // Keep the last real name of a deleted account, so you can still tell who it was.
+    if (t >= (s.last || 0)) { s.last = t; if (m.from && !goneNow) s.name = m.from; }
     if (t && (!s.first || t < s.first)) s.first = t;
 
     if (!s.posts.some(p => p.g === gid && p.m === mid)) {
