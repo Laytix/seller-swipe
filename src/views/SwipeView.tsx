@@ -20,6 +20,7 @@ export function SwipeView({ state, go, openSeller, openAdd }: {
   const current = list[0];
   const cardRef = useRef<HTMLElement>(null);
   const busy = useRef(false);
+  const chooseRef = useRef<(v: ChoiceValue) => void>(() => {});
 
   // Fly the card out, then record the choice (the next card renders fresh via `key`).
   const choose = (v: ChoiceValue) => {
@@ -35,6 +36,8 @@ export function SwipeView({ state, go, openSeller, openAdd }: {
     const id = current.id;
     setTimeout(() => { busy.current = false; decide(id, v); window.scrollTo({ top: 0 }); }, 220);
   };
+
+  chooseRef.current = choose;
 
   const doUndo = () => { if (undo()) toast('Undone'); };
 
@@ -53,7 +56,9 @@ export function SwipeView({ state, go, openSeller, openAdd }: {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // Drag horizontally to decide; vertical movement stays normal scrolling.
+  // Drag horizontally to decide; vertical movement stays normal scrolling. Set up once per card: sync
+  // re-renders the app at any moment, and that mustn't end a drag halfway.
+  const currentId = current?.id;
   useEffect(() => {
     const card = cardRef.current;
     if (!card) return;
@@ -92,7 +97,7 @@ export function SwipeView({ state, go, openSeller, openAdd }: {
       drag = null;
       if (!d.active) return;
       card.classList.remove('dragging');
-      if (Math.abs(d.dx) > SWIPE_DISTANCE) choose(d.dx > 0 ? 'keep' : 'skip');
+      if (Math.abs(d.dx) > SWIPE_DISTANCE) chooseRef.current(d.dx > 0 ? 'keep' : 'skip');
       else reset();
     };
     card.addEventListener('pointerdown', down);
@@ -105,7 +110,7 @@ export function SwipeView({ state, go, openSeller, openAdd }: {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
     };
-  });
+  }, [currentId]);
 
   const groups = Object.values(state.groups).sort((a, b) => a.name.localeCompare(b.name));
   const groupValue = state.prefs.group === 'all' || state.groups[state.prefs.group] ? state.prefs.group : 'all';

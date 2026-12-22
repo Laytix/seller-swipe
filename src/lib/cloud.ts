@@ -12,10 +12,12 @@
 // decide, trimmed to fit); phones receive it. Choices and notes sync both ways, newest wins.
 import { ADDED_ID, matchAdded, putAdded, removeAddedFrom } from './added';
 import { isDeleted, leftContacts } from './deleted';
-import { forgetSkipped } from './forget';
+import { forgetSkipped, isSkipped, skipLifted, skipsLifted } from './forget';
 import { mergeRanges, TEXT_LIMIT } from './importer';
+import { latestPostLink } from './links';
 import { canCompress, gunzipB64, gzipB64, hash32 } from './pack';
 import { getState, saveNow, touch, update } from './store';
+import { isActiveTab } from './tabLock';
 import { CLOUD } from './telegram';
 import { cleanTag, isChoice, MAX_TAGS, type ChoiceValue, type Group, type Post, type Seller, type State } from './types';
 import { isUsername, num, obj, safeLink, str } from './util';
@@ -176,6 +178,7 @@ function mergeSlot(state: State, key: string, slot: Slot) {
       const c = state.choices[id], u = state.undone[id] || 0;
       // Times are compared in whole seconds: the same choice read back must not count as newer.
       if (Math.floor(at / 1000) <= Math.floor(Math.max(c?.at || 0, u) / 1000)) continue;
+      if (FROM_CODE[val[0]] !== 'skip') skipLifted(state, c);
       if (val[0] === 'x' || val[0] === 'X') { delete state.choices[id]; state.undone[id] = at; }
       else if (FROM_CODE[val[0]]) { state.choices[id] = { v: FROM_CODE[val[0]], at }; delete state.undone[id]; }
     } else if (key[0] === 'n') {
@@ -224,17 +227,30 @@ const sameSlot = (a: Slot, b: Slot) => {
   return ka.length === Object.keys(b).length && ka.every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 };
 
+// One warning per kind each time the app is open, not one per change.
+const warnedFull = new Set<string>();
+function tooFull(key: string) {
+  const kind = key[0];
+  if (warnedFull.has(kind)) return;
+  warnedFull.add(kind);
+  const what = kind === 'd' ? 'choices' : kind === 'n' ? 'notes' : kind === 't' ? 'tags' : 'sellers you added';
+  onError?.(`Telegram's space for ${what} is full, so some won't sync. They are still saved on this device.`);
+}
+
 const dirty = new Set<string>();
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let flushing: Promise<void> | null = null;
+let failures = 0; // flushes failed in a row
+const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
 
 /** Read each changed slot, merge, write it back: a choice made meanwhile on another device isn't lost. */
 async function flushSlots(): Promise<void> {
   if (flushing) { await flushing; if (!dirty.size) return; }
   flushing = (async () => {
+    let keys: string[] = [];
     try {
       while (dirty.size) {
-        const keys = [...dirty];
+        keys = [...dirty];
         dirty.clear();
         const remote = await getMany(keys);
         const slots: Record<string, Slot> = {};
@@ -244,12 +260,17 @@ async function flushSlots(): Promise<void> {
           const mine = buildSlot(getState(), k);
           if (sameSlot(mine, slots[k])) continue;
           const val = await packSlot(mine);
-          if (val == null) { onError?.('Some notes are too long to sync. They are still saved on this device.'); continue; }
+          if (val == null) { tooFull(k); continue; }
           await retry(() => setItem(k, val));
         }
       }
+      failures = 0;
     } catch {
-      onError?.('Telegram sync is unavailable right now. Your choices are saved on this device and will sync later.');
+      // Slots already written are compared again next time and skipped.
+      keys.forEach(k => dirty.add(k));
+      clearTimeout(flushTimer);
+      flushTimer = setTimeout(() => { void flushSlots(); }, RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+      if (!failures++) onError?.('Telegram sync is unavailable right now. Your choices are saved on this device and will sync later.');
     }
   })();
   try { await flushing; } finally { flushing = null; }
@@ -262,6 +283,9 @@ function schedule(key: string) {
   flushTimer = setTimeout(() => { void flushSlots(); }, 800);
 }
 
+// Back online: don't wait for the next retry.
+window.addEventListener('online', () => { if (dirty.size) { clearTimeout(flushTimer); void flushSlots(); } });
+
 export const pushChoice = (id: string) => schedule(slotOf('d', id));
 export const pushNote = (id: string) => schedule(slotOf('n', id));
 export const pushTags = (id: string) => schedule(slotOf('t', id));
@@ -269,7 +293,7 @@ export const pushAdded = (id: string) => schedule(slotOf('a', id));
 
 /** After an export merged added sellers into loaded ones: send the removals and the moved choices, notes and tags. */
 export function pushMerged(pairs: [string, string][]) {
-  for (const [from, to] of pairs) { pushAdded(from); pushChoice(to); pushNote(to); pushTags(to); }
+  for (const [from, to] of pairs) { pushAdded(from); [from, to].forEach(id => { pushChoice(id); pushNote(id); pushTags(id); }); }
 }
 
 /** After a restore: send every choice and note. */
@@ -311,6 +335,13 @@ export function mergeRemote(state: State, r: RemoteRecord) {
 
 interface Manifest { v: 1; id: string; at: number; n: number; len: number; sum: number; sellers: number; withPosts: number; toDecide: number; postsEach: number }
 
+/**
+ * Sellers the list carries. Skipped ones are left out to save space: other devices learn they're skipped
+ * from the choices, and keep the details of any they already had. Sellers you added by hand sync through
+ * their own slots.
+ */
+const listed = (state: State): Seller[] => Object.values(state.sellers).filter(s => !s.added && !isSkipped(state, s.id));
+
 const ownGroups = (state: State) => Object.values(state.groups).some(g => !g.fromPile);
 
 /** Sellers whose posts matter on other devices, most active first (the Swipe order). */
@@ -329,14 +360,16 @@ function buildList(state: State, prio: Seller[], withPosts: number, postsEach: n
     return [id, x.name, x.type, x.username || '', x.first, x.last, x.posts, x.ranges];
   });
   const give = new Set(prio.slice(0, withPosts).map(s => s.id));
-  // Sellers you added by hand sync through their own slots, not this list.
-  const s = Object.values(state.sellers).filter(x => !x.added).map(x => {
+  const s = listed(state).map(x => {
     const groups: number[] = [];
     for (const [id, n] of Object.entries(x.groups)) { const i = gi.get(id); if (i != null) groups.push(i, n); }
     const posts = give.has(x.id)
       ? x.posts.filter(p => gi.has(p.g)).slice(0, postsEach).map(p => [gi.get(p.g), p.m, p.t, p.x.slice(0, textLen), p.media])
       : [];
-    return [x.id, x.name, x.total, x.first, x.last, groups, x.contacts, x.handle || '', posts, x.deleted ? 1 : 0];
+    // Kept sellers go without posts, so they carry a link to their newest one: it may be the only way to reach them.
+    const choice = state.choices[x.id]?.v;
+    const link = !posts.length && (choice === 'keep' || choice === 'maybe') ? latestPostLink(state, x) || '' : '';
+    return [x.id, x.name, x.total, x.first, x.last, groups, x.contacts, x.handle || '', posts, x.deleted ? 1 : 0, ...(link ? [link] : [])];
   });
   return JSON.stringify({ v: 1, g, s });
 }
@@ -346,11 +379,12 @@ const LEVELS: [number, number][] = [[3, 400], [2, 300], [1, 300], [1, 160]];
 
 async function fitList(state: State) {
   const prio = postPriority(state);
+  const sellers = listed(state).length;
   const pack = (k: number, postsEach: number, len: number) => gzipB64(buildList(state, prio, k, postsEach, len));
   let fullLen = 0;
   for (const [postsEach, len] of LEVELS) {
     const b64 = await pack(prio.length, postsEach, len);
-    if (b64.length <= CAPACITY) return { b64, withPosts: prio.length, toDecide: prio.length, postsEach };
+    if (b64.length <= CAPACITY) return { b64, sellers, withPosts: prio.length, toDecide: prio.length, postsEach };
     fullLen = b64.length;
   }
   // Even one short post each doesn't fit: give posts to the most active sellers only.
@@ -371,7 +405,8 @@ async function fitList(state: State) {
   for (const k of probes) if (k >= lo && k <= hi) await tryK(k);
   // Stop when within 0.5% of the best possible: close enough, and each try costs a full compression.
   while (lo <= hi && hi - lo > Math.max(20, P * 0.005)) await tryK((lo + hi) >> 1);
-  return { ...best, toDecide: P, postsEach };
+  const at = prio[best.withPosts - 1];
+  return { ...best, sellers, toDecide: P, postsEach, ...(at ? { cut: [at.total, at.last] as [number, number] } : {}) };
 }
 
 /**
@@ -383,6 +418,23 @@ function roomFreed(state: State): boolean {
   if (!sent || (sent.withPosts >= sent.toDecide && sent.postsEach >= LEVELS[0][0])) return false;
   const decided = sent.toDecide - postPriority(state).length;
   return decided >= Math.max(100, sent.withPosts * 0.05);
+}
+
+/**
+ * Someone you kept (or put in Maybe) went out in the last list with neither posts nor a link, so other
+ * devices have no way to reach them: they were undecided then, and their posts didn't fit. Lists sent by
+ * versions that didn't send links count too.
+ */
+export function linksOwed(state: State): boolean {
+  const sent = state.sync.sent;
+  if (!sent) return false;
+  const hadPosts = (s: Seller) => (!isDeleted(s) || leftContacts(s)) && (sent.withPosts >= sent.toDecide
+    || (!!sent.cut && (s.total > sent.cut[0] || (s.total === sent.cut[0] && s.last >= sent.cut[1]))));
+  return Object.entries(state.choices).some(([id, c]) => {
+    const s = c.v === 'skip' ? undefined : state.sellers[id];
+    if (!s || s.added || s.fromPile || !latestPostLink(state, s)) return false;
+    return !sent.built || (c.at >= sent.built && !hadPosts(s));
+  });
 }
 
 let sending = false;
@@ -400,19 +452,23 @@ export function markListChanged() {
 
 /** Send this device's seller list to Telegram so other devices can swipe it. */
 export async function sendList(): Promise<void> {
-  if (!pileSupported || sending) return;
+  if (!pileSupported || sending || !isActiveTab()) return;
   sending = true;
   const startedAt = listVersion;
+  let lifts = 0;
   try {
     setStatus({ phase: 'preparing' });
     await sleep(30); // let the status paint before the compression work
     const state = getState();
+    lifts = skipsLifted();
+    const built = Date.now();
     const fit = await fitList(state);
     const pieces: string[] = [];
     for (let i = 0; i < fit.b64.length; i += PIECE) pieces.push(fit.b64.slice(i, i + PIECE));
     let done = 0;
     setStatus({ phase: 'sending', done, total: pieces.length });
     await pool(pieces.map((p, i) => [i, p] as const), 4, async ([i, p]) => {
+      if (!isActiveTab()) throw new Error('the app was opened in another tab'); // that tab sends the list
       await retry(() => setItem('p' + i, p));
       setStatus({ phase: 'sending', done: ++done, total: pieces.length });
     });
@@ -421,14 +477,15 @@ export async function sendList(): Promise<void> {
     const manifest: Manifest = {
       v: 1, id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36), at: Date.now(),
       n: pieces.length, len: fit.b64.length, sum: hash32(fit.b64),
-      sellers: Object.keys(state.sellers).length, withPosts: fit.withPosts, toDecide: fit.toDecide, postsEach: fit.postsEach,
+      sellers: fit.sellers, withPosts: fit.withPosts, toDecide: fit.toDecide, postsEach: fit.postsEach,
     };
     await retry(() => setItem('pm', JSON.stringify(manifest)));
     update(s => {
       s.sync.pileId = manifest.id;
       s.sync.sentAt = manifest.at;
-      s.sync.sent = { sellers: manifest.sellers, withPosts: manifest.withPosts, toDecide: manifest.toDecide, postsEach: manifest.postsEach };
-      if (listVersion === startedAt) s.sync.pileDirty = false;
+      s.sync.sent = { sellers: manifest.sellers, withPosts: manifest.withPosts, toDecide: manifest.toDecide, postsEach: manifest.postsEach, built, ...(fit.cut ? { cut: fit.cut } : {}) };
+      if (skipsLifted() !== lifts) s.sync.pileDirty = true;
+      else if (listVersion === startedAt) s.sync.pileDirty = false;
     }, { sellers: false, immediate: true });
     setStatus({ phase: 'idle' });
   } catch (e) {
@@ -445,7 +502,7 @@ function cleanRanges(v: unknown): [number, number][] {
     .map(r => [r[0], r[1]]);
 }
 
-/** Merge a received seller list. Synced sellers are replaced; this device's own exports are only topped up. */
+/** Merge a received seller list. Synced sellers are replaced (keeping posts the list left out); this device's own exports are only topped up. */
 function mergeList(state: State, raw: unknown): number {
   const r = obj(raw);
   const gRows = Array.isArray(r.g) ? r.g : [];
@@ -470,7 +527,7 @@ function mergeList(state: State, raw: unknown): number {
   }
 
   for (const row of sRows) {
-    const [id, name, total, first, last, groups, contacts, handle, posts, deleted] = Array.isArray(row) ? row : [];
+    const [id, name, total, first, last, groups, contacts, handle, posts, deleted, link] = Array.isArray(row) ? row : [];
     const sid = str(id, 200);
     if (!/^[A-Za-z]+\d+$/.test(sid)) continue;
     seenS.add(sid);
@@ -489,7 +546,14 @@ function mergeList(state: State, raw: unknown): number {
       contacts: (Array.isArray(contacts) ? contacts : []).filter((c): c is string => typeof c === 'string').slice(0, 6).map(c => c.slice(0, 60)),
     };
     const mine = state.sellers[sid];
-    if (!mine || mine.fromPile) { state.sellers[sid] = clean; continue; }
+    if (!mine || mine.fromPile) {
+      // Rows without posts (already decided, or trimmed to fit) don't wipe what this device has, except
+      // posts from groups the seller is no longer listed in.
+      if (mine && !clean.posts.length) clean.posts = mine.posts.filter(p => counts[p.g] != null);
+      clean.cloudLink = safeLink(link) || mine?.cloudLink;
+      state.sellers[sid] = clean;
+      continue;
+    }
     for (const [gid, n] of Object.entries(counts)) {
       if (mine.groups[gid] != null) continue;
       mine.groups[gid] = n;
@@ -500,9 +564,20 @@ function mergeList(state: State, raw: unknown): number {
     if (clean.deleted) mine.deleted = 1;
   }
 
-  // Drop synced sellers and groups that the sending device no longer has.
-  for (const s of Object.values(state.sellers)) if (s.fromPile && !seenS.has(s.id)) delete state.sellers[s.id];
+  // Drop synced groups that the sending device no longer has, and sellers missing from the list. A seller
+  // with a choice (or an undone one) stays: the list leaves out skipped sellers, and the device that sent
+  // it may not have known yet that you changed your mind about one.
   for (const g of Object.values(state.groups)) if (g.fromPile && !seenG.has(g.id)) delete state.groups[g.id];
+  for (const s of Object.values(state.sellers)) {
+    if (!s.fromPile || seenS.has(s.id)) continue;
+    if (!state.choices[s.id] && !state.undone[s.id]) { delete state.sellers[s.id]; continue; }
+    for (const gid of Object.keys(s.groups)) {
+      if (state.groups[gid]) continue;
+      s.total = Math.max(0, s.total - s.groups[gid]);
+      delete s.groups[gid];
+    }
+    s.posts = s.posts.filter(p => state.groups[p.g]);
+  }
   return seenS.size;
 }
 
@@ -589,11 +664,13 @@ export async function cloudSync(opts: { force?: boolean } = {}): Promise<boolean
     syncing = false;
   }
   const s = getState();
-  if (pileSupported && ownGroups(s) && (s.sync.pileDirty || listMissing || roomFreed(s))) void sendList();
+  if (pileSupported && ownGroups(s) && (s.sync.pileDirty || listMissing || roomFreed(s) || linksOwed(s))) void sendList();
   return received;
 }
 
 export async function cloudEraseAll() {
   if (!CLOUD) return;
+  dirty.clear(); // nothing left to send
+  clearTimeout(flushTimer);
   try { await removeMany(await getKeys()); } catch { /* best effort */ }
 }

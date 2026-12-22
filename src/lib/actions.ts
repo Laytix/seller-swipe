@@ -1,8 +1,8 @@
 // Deciding on sellers, notes, undo, and the swipe queue.
-import { addedId, groupOfLink, parseInput, putAdded, removeAddedFrom, sellerWithHandle } from './added';
+import { addedId, clearSaved, groupOfLink, parseInput, putAdded, removeAddedFrom, sellerWithHandle } from './added';
 import { pushAdded, pushChoice, pushNote, pushTags } from './cloud';
 import { isDeleted, leftContacts } from './deleted';
-import { forgetPosts } from './forget';
+import { forgetPosts, skipLifted } from './forget';
 import { getQueueVersion, getState, update } from './store';
 import { haptic } from './telegram';
 import { cleanTag, MAX_TAGS, type Choice, type ChoiceValue, type Post, type Seller, type State } from './types';
@@ -87,6 +87,7 @@ export function decide(id: string, v: ChoiceValue) {
   if (undoStack.length > 50) undoStack.shift();
   if (pinned === id) pinned = null;
   update(s => {
+    if (v !== 'skip') skipLifted(s, s.choices[id]);
     s.choices[id] = { v, at: Date.now() };
     delete s.undone[id];
     if (forget) forgetPosts(s, s.sellers[id]);
@@ -102,6 +103,7 @@ export function undo(): boolean {
   const restore = u.posts && u.prev?.v !== 'skip' ? u.posts : undefined;
   update(s => {
     // Re-stamp with the current time so other devices see this as the newest change.
+    if (u.prev?.v !== 'skip') skipLifted(s, s.choices[u.id]);
     if (u.prev) s.choices[u.id] = { v: u.prev.v, at: Date.now() };
     else { delete s.choices[u.id]; s.undone[u.id] = Date.now(); }
     const seller = s.sellers[u.id];
@@ -173,15 +175,17 @@ export function addSeller(f: { input: string; name: string; where: string; put: 
     if (f.editing && f.editing !== id && s.sellers[f.editing]?.added) {
       for (const k of ['choices', 'notes', 'tags'] as const) {
         const v = s[k][f.editing];
-        if (v) { (s[k] as Record<string, unknown>)[id] = { ...v, at: now }; delete s[k][f.editing]; }
+        if (v) { (s[k] as Record<string, unknown>)[id] = { ...v, at: now }; }
       }
+      clearSaved(s, f.editing, now);
       removeAddedFrom(s, f.editing, now);
     }
     putAdded(s, { id, name, handle: p.handle, link: p.link, where: f.where.trim().slice(0, 120) || g?.name, gid: g?.id, at: now });
     if (f.put !== 'todo') { s.choices[id] = { v: f.put, at: now }; delete s.undone[id]; }
+    else if (f.editing && s.choices[id]) { delete s.choices[id]; s.undone[id] = now; } // back to Swipe
   }, { immediate: true });
   pushAdded(id);
-  if (f.editing && f.editing !== id) pushAdded(f.editing);
+  if (f.editing && f.editing !== id) { pushAdded(f.editing); pushChoice(f.editing); pushNote(f.editing); pushTags(f.editing); }
   if (f.put !== 'todo' || f.editing) { pushChoice(id); pushNote(id); pushTags(id); }
   return { ok: true, id };
 }
@@ -189,8 +193,9 @@ export function addSeller(f: { input: string; name: string; where: string; put: 
 /** Remove a seller you added (their choice, note and tags go with them). */
 export function removeAdded(id: string) {
   update(s => {
-    removeAddedFrom(s, id, Date.now());
-    delete s.choices[id]; delete s.notes[id]; delete s.tags[id];
+    const now = Date.now();
+    removeAddedFrom(s, id, now);
+    clearSaved(s, id, now);
   }, { immediate: true });
-  pushAdded(id);
+  pushAdded(id); pushChoice(id); pushNote(id); pushTags(id);
 }

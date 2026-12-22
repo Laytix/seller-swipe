@@ -22,6 +22,8 @@ export function postLink(state: State, gid: string, mid: number): string | null 
 /** The seller's newest post that can be linked to. */
 export function latestPostLink(state: State, s: Seller | undefined): string | null {
   if (!s) return null;
+  // Synced sellers can hold older posts than the newest one, which then came as a link only.
+  if (s.fromPile && s.cloudLink?.startsWith('https://t.me/') && s.posts.length && s.posts[0].t < s.last) return s.cloudLink;
   for (const p of s.posts) {
     const l = postLink(state, p.g, p.m);
     if (l) return l;

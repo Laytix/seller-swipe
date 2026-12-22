@@ -34,6 +34,8 @@ It's a React + TypeScript app built with Vite, using Telegram's UI kit (`@telegr
 
 Files are read in the browser and never uploaded. What's saved (in the browser's IndexedDB, which has room for tens of thousands of sellers): groups, sellers, their 6 newest posts (text only), choices and notes. Photos only live until the page closes; load the folder again to see them.
 
+**One tab at a time.** Opening the app in a second browser tab saves and stops the first, so they can't overwrite each other. **Use it here** switches back.
+
 ### Limits
 
 - **Telegram exports are a manual step.** A Mini App can't read a group's history by itself. Automating that would need a bot added to each group plus a server (or a userbot/MTProto client), which is a later version.
@@ -42,7 +44,7 @@ Files are read in the browser and never uploaded. What's saved (in the browser's
 - A seller saved before deleted-account detection is still caught if their name is "Deleted Account". One whose old name was kept is flagged the next time an export of their group is loaded.
 - Usernames are found when an export is loaded. For sellers saved before this feature, load any export of their group again (even one you already loaded) to fill them in.
 - Post links (`t.me/c/…`) only work for supergroups and channels, and only for members. Basic groups have no message links.
-- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices, notes and tags are packed into 320 shared keys, plus 8 for sellers added by hand. Choices are written compactly (base-36 ids, times in seconds): about 65,000 decisions fit, and 45,000 were tested. The seller list gets the rest (about 2.8 MB after compression; tested with 45,000 sellers, all sent with 3 posts each; without posts the list fits about 70,000 sellers): every seller's name, groups and contacts, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
+- Telegram gives each Mini App 1024 keys of 4096 characters per user (about 4 MB). Choices, notes and tags are packed into 320 shared keys, plus 8 for sellers added by hand. Choices are written compactly (base-36 ids, times in seconds): about 65,000 decisions fit, and 45,000 were tested. The seller list gets the rest (about 2.8 MB after compression; tested with 45,000 sellers; without posts the list fits roughly 60,000 to 75,000, fewer when many have phone numbers or usernames): the name, groups and contacts of every seller you haven't skipped, plus the newest posts of sellers still to decide (or on Maybe). When that doesn't fit, posts are trimmed (3 → 2 → 1, shorter), then only the most active sellers get one. Skipped sellers are left out to save space: other devices still know they're skipped, but only show details for ones they already had. Take a Skip back and the computer sends that seller again the next time the app opens there. Sellers you've kept are sent with a link to their newest post, and a device never loses posts it already has because a newer list left them out. As you decide, the computer sends the next batch the next time the app opens there. Photos don't sync.
 - The computer that loaded the exports sends the list; other devices receive it. Sending 45,000 sellers is about 600 writes, a minute or two.
 
 ## Run it locally
@@ -72,6 +74,7 @@ Then open http://127.0.0.1:5173. `public/sample/` holds two fake exports for try
   - `forget.ts` deletes skipped sellers' posts.
   - `added.ts` sellers added by hand: reading a username or message link, and merging them into exported sellers.
   - `deleted.ts` spots deleted accounts and matches them to live ones by shared contacts.
+  - `tabLock.ts` keeps the app active in one browser tab at a time.
   - `telegram.ts` wraps the Mini App API.
 - `src/views/`: the four tabs (Swipe, Sellers, Load, Backup).
 - `src/components/SellerCard.tsx`: the seller card used on Swipe and in the Sellers sheet.

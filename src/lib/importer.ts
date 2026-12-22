@@ -250,7 +250,7 @@ export function summarize(stats: ImportStats): { headline: string; full: string 
   return { headline, full: parts.join(' ') };
 }
 
-/** Remove a group's posts; sellers with nothing left and no choice/note go too. */
+/** Remove a group's posts; sellers with nothing left and no choice/note go too, unless you added them by hand. */
 export function forgetGroup(gid: string) {
   update(state => {
     for (const s of Object.values(state.sellers)) {
@@ -258,7 +258,7 @@ export function forgetGroup(gid: string) {
       s.total = Math.max(0, s.total - (s.groups[gid] || 0));
       delete s.groups[gid];
       s.posts = s.posts.filter(p => p.g !== gid);
-      if (!Object.keys(s.groups).length && !state.choices[s.id] && !state.notes[s.id]) delete state.sellers[s.id];
+      if (!s.added && !Object.keys(s.groups).length && !state.choices[s.id] && !state.notes[s.id]) delete state.sellers[s.id];
     }
     delete state.groups[gid];
   }, { immediate: true });

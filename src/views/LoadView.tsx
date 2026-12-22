@@ -1,7 +1,7 @@
 import { Button, Cell, Input, List, Section } from '@telegram-apps/telegram-ui';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { queue } from '../lib/actions';
-import { cloudEnabled, cloudSync, getSyncStatus, markListChanged, pileSupported, pushMerged, sendList } from '../lib/cloud';
+import { cloudEnabled, cloudSync, getSyncStatus, linksOwed, markListChanged, pileSupported, pushMerged, sendList } from '../lib/cloud';
 import { entriesFromFolder, forgetGroup, importFiles, sellersInGroup, setGroupUsername, summarize } from '../lib/importer';
 import { getState } from '../lib/store';
 import { askConfirm } from '../lib/telegram';
@@ -32,12 +32,12 @@ function PhoneSync({ state }: { state: State }) {
   if (st.phase === 'receiving') lines.push(`Receiving the seller list… ${st.done} of ${st.total}`);
   if (st.phase === 'error' && st.message) lines.push(st.message);
   if (own && sent && state.sync.sentAt) {
-    lines.push(`Sent ${plural(sent.sellers, 'seller')} ${ago(state.sync.sentAt)}.`);
+    lines.push(`Sent ${plural(sent.sellers, 'seller')} ${ago(state.sync.sentAt)}. Sellers you've skipped are left out to save space.`);
     lines.push(sent.withPosts >= sent.toDecide
       ? `Everyone left to decide has their ${sent.postsEach === 1 ? 'newest post' : `${sent.postsEach} newest posts`} on your other devices.`
       : `Telegram's storage is full: the ${plural(sent.withPosts, 'most active seller')} left to decide have their newest post on your other devices. The other ${(sent.toDecide - sent.withPosts).toLocaleString('en')} are sent as space frees up: when you open the app here after deciding a batch.`);
   }
-  if (own && state.sync.pileDirty && !busy) lines.push('You have changes that haven\u2019t been sent yet.');
+  if (own && !busy && (state.sync.pileDirty || linksOwed(state))) lines.push('You have changes that haven\u2019t been sent yet.');
   if (state.sync.receivedAt) lines.push(`Received ${plural(state.sync.received || 0, 'seller')} from your other device ${ago(state.sync.receivedAt)}.`);
   if (!lines.length) lines.push(own
     ? 'Your sellers are sent to your Telegram account automatically after you load a group.'

@@ -69,6 +69,13 @@ export function SellersView({ state, detail, setDetail, openAdd }: Props) {
   const rows = inTab.filter(s => tagOk(s) && groupOk(s) && acctOk(s) && matches(s)).sort(order);
   const groups = Object.values(state.groups).sort((a, b) => a.name.localeCompare(b.name));
 
+  // Skipped sellers aren't in the synced list, so a device that never had them only knows they're skipped.
+  const unlisted = tab === 'skip' ? Object.keys(state.choices).filter(id => state.choices[id].v === 'skip' && !state.sellers[id]).length : 0;
+  const footer = [
+    rows.length > MAX_ROWS ? `Showing ${MAX_ROWS} of ${rows.length}. Search to narrow it down.` : '',
+    unlisted ? `${plural(unlisted, rows.length ? 'more skipped seller' : 'skipped seller')} can't be shown here. Their details are only on the device where you loaded them.` : '',
+  ].filter(Boolean).join(' ');
+
   const open = detail ? state.sellers[detail] : undefined;
 
   // What's being exported, in words: "Keep list, tag phones, group X".
@@ -150,7 +157,7 @@ export function SellersView({ state, detail, setDetail, openAdd }: Props) {
       </div>
 
       <List className="list-flush">
-        <Section footer={rows.length > MAX_ROWS ? `Showing ${MAX_ROWS} of ${rows.length}. Search to narrow it down.` : undefined}>
+        <Section footer={footer || undefined}>
           {rows.length === 0 && <Cell className="empty-cell">{q || tagFilter !== 'all' || groupFilter !== 'all' || acct !== 'all' ? 'No matches.' : 'Nobody here yet.'}</Cell>}
           {rows.slice(0, MAX_ROWS).map(s => {
             const groups = Object.keys(s.groups).length;

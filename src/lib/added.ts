@@ -80,6 +80,16 @@ export function removeAddedFrom(state: State, id: string, at: number) {
 }
 
 /**
+ * Clear a seller's choice, note and tags. What was synced is marked as cleared rather than just
+ * deleted: otherwise the copy in Telegram would come back on the next sync.
+ */
+export function clearSaved(state: State, id: string, at: number) {
+  if (state.choices[id]) { delete state.choices[id]; state.undone[id] = at; }
+  if (state.notes[id]) state.notes[id] = { t: '', at };
+  if (state.tags[id]) state.tags[id] = { t: [], at };
+}
+
+/**
  * Move an added seller's choice, note and tags onto the real seller an export found, then remove
  * the added one. The newer choice wins; notes are joined; tags are combined.
  */
@@ -98,7 +108,7 @@ export function mergeInto(state: State, fromId: string, toId: string, now: numbe
   if (!to.handle && from.handle) to.handle = from.handle;
   if (!to.cloudLink && from.cloudLink) to.cloudLink = from.cloudLink;
   removeAddedFrom(state, fromId, now);
-  delete state.choices[fromId]; delete state.notes[fromId]; delete state.tags[fromId];
+  clearSaved(state, fromId, now);
 }
 
 /** Added sellers whose message link points at a message in this group: "<msg id>" -> added seller id. */

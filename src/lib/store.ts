@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { forgetSkipped } from './forget';
 import { idbClear, idbGet, idbSet } from './idb';
+import { claimTab, isActiveTab } from './tabLock';
 import { emptyState, type State } from './types';
 
 // Where the first versions kept everything. Read once, moved to IndexedDB, then removed.
@@ -22,6 +23,7 @@ let sellersDirty = false;
 let sellersLazy = false;
 let lazyTimer: ReturnType<typeof setTimeout> | undefined;
 const LAZY_MS = 5000;
+let loaded = false; // nothing is saved before saved data is read, or an empty state would replace it
 let onSaveError: (() => void) | null = null;
 
 export const getState = () => state;
@@ -40,8 +42,9 @@ function normalize(raw: Partial<State> | null | undefined): State {
   };
 }
 
-/** Load saved data. Call once before rendering. */
-export async function initStore() {
+/** Load saved data. Call once before rendering. `onLost`: the app was opened in another tab and this one stopped. */
+export async function initStore(onLost: () => void = () => {}) {
+  await claimTab(flushAll, onLost);
   try {
     const core = await idbGet<Partial<State>>('core');
     if (core) {
@@ -59,6 +62,7 @@ export async function initStore() {
     useLocalStorage = true;
     try { state = normalize(JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null')); } catch { state = emptyState(); }
   }
+  loaded = true;
   // Skipped sellers' posts are deleted; catches older data and Skips made just before the app closed.
   if (forgetSkipped(state)) { sellersLazy = true; lazyTimer = setTimeout(flushLazy, LAZY_MS); }
   queueVersion++;
@@ -89,8 +93,9 @@ function notify() {
   listeners.forEach(l => l());
 }
 
-export function saveNow() {
+export async function saveNow(): Promise<void> {
   clearTimeout(saveTimer);
+  if (!loaded || !isActiveTab()) return;
   const withSellers = sellersDirty;
   sellersDirty = false;
   if (withSellers) sellersLazy = false;
@@ -99,7 +104,7 @@ export function saveNow() {
     try { localStorage.setItem(LEGACY_KEY, JSON.stringify(state)); } catch { onSaveError?.(); }
     return;
   }
-  writeIdb(withSellers).catch(() => { sellersDirty ||= withSellers; onSaveError?.(); });
+  await writeIdb(withSellers).catch(() => { sellersDirty ||= withSellers; onSaveError?.(); });
 }
 
 /**
@@ -144,6 +149,9 @@ export function useAppState(): State {
 }
 
 // Leaving the page (or the Mini App going to the background): write everything now.
-const flushAll = () => { if (sellersLazy) { sellersLazy = false; sellersDirty = true; } saveNow(); };
-window.addEventListener('pagehide', flushAll);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(); });
+function flushAll() {
+  if (sellersLazy) { sellersLazy = false; sellersDirty = true; }
+  return saveNow();
+}
+window.addEventListener('pagehide', () => { void flushAll(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushAll(); });

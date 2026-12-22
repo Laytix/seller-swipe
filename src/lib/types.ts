@@ -85,7 +85,8 @@ export interface SyncInfo {
   pileId?: string;         // id of the seller list this device has (sent or received)
   pileDirty?: boolean;     // this device's own sellers changed since it last sent them
   sentAt?: number;
-  sent?: { sellers: number; withPosts: number; toDecide: number; postsEach: number };
+  /** built: when the list was put together. cut: posts and newest post date of the last seller sent with posts, when not all fit. */
+  sent?: { sellers: number; withPosts: number; toDecide: number; postsEach: number; built?: number; cut?: [number, number] };
   receivedAt?: number;
   received?: number;       // sellers received
 }
